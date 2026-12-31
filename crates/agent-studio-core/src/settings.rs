@@ -335,17 +335,18 @@ mod frame_rate_tests {
     #[test]
     fn codex_additional_homes_are_validated_and_deduplicated() {
         let home = Path::new("/tmp/studio-home");
+        let extra = std::env::temp_dir().join("perch-extra-codex-home");
         let mut value = defaults();
         value["sources"]["codex"]["additionalPaths"] = json!([
             "~/.codex-profiles/shanghai/codex-home",
             "~/.codex-profiles/shanghai/codex-home",
-            "/Volumes/codex/work"
+            extra.to_string_lossy()
         ]);
         let validated = validate(&value).unwrap();
         let roots = paths(home, &validated, "codex");
         assert_eq!(roots[0], home.join(".codex"));
         assert_eq!(roots[1], home.join(".codex-profiles/shanghai/codex-home"));
-        assert_eq!(roots[2], PathBuf::from("/Volumes/codex/work"));
+        assert_eq!(roots[2], extra);
         assert_eq!(roots.len(), 3);
         value["sources"]["codex"]["additionalPaths"] = json!(["relative/path"]);
         assert!(validate(&value).is_err());

@@ -48,7 +48,7 @@ jobs:
       # 这两个 crate 零 tauri 依赖，不装 webkit 等系统库。
       # 不放 macOS：平台分支只有 cfg(unix) / cfg(windows) 两种，macOS 与 ubuntu
       # 同属 unix 分支、不增加覆盖，而 macOS runner 按 10× 计费。
-      - run: cargo test -p agent-studio-core -p agent-studio-runtime --locked
+      - run: cargo test -p agent-studio-core -p agent-studio-runtime --locked --no-fail-fast
 
   parity:
     name: rust/node parity
