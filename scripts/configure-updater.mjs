@@ -25,7 +25,7 @@ import crypto from 'node:crypto';
 import { BASE_URL } from './update-manifest.mjs';
 
 export const CONFIG_PATH = 'src-tauri/tauri.conf.json';
-const PASSWORD_HINT = 'npx tauri signer generate -w ~/.tauri/agent-companion.key';
+const PASSWORD_HINT = 'npx tauri signer generate -w ~/.tauri/perch.key';
 
 function assertPublicKey(pubkey) {
   const decoded = Buffer.from(pubkey, 'base64').toString('utf8');

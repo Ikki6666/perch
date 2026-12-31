@@ -17,7 +17,7 @@ const SPOOL_MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Default)]
 struct FileState {
-    fingerprint: (u64, u128),
+    fingerprint: u64,
     open: bool,
     round: String,
     questions: HashSet<String>,
@@ -256,7 +256,7 @@ impl DshWatcher {
         self.files.insert(
             path.to_path_buf(),
             FileState {
-                fingerprint: (0, 0),
+                fingerprint: 0,
                 open,
                 round,
                 questions: current_questions,
@@ -323,17 +323,14 @@ impl DshWatcher {
             if path.extension().and_then(|item| item.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(meta) = entry.metadata() else {
+            let Ok(bytes) = std::fs::read(&path) else {
                 continue;
             };
-            let fingerprint = (
-                meta.len(),
-                meta.modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .map(|duration| duration.as_nanos())
-                    .unwrap_or(0),
-            );
+            // Filesystem mtime resolution can coalesce rapid same-size rewrites
+            // into one tick; compare content so a real turn change is never skipped.
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&bytes, &mut hasher);
+            let fingerprint = std::hash::Hasher::finish(&hasher);
             if self
                 .files
                 .get(&path)
@@ -341,9 +338,6 @@ impl DshWatcher {
             {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
             let Ok(Some(raw)) = projection(&path, &bytes) else {
                 continue;
             };

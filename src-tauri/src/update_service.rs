@@ -29,7 +29,7 @@ pub const CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
 /// 状态事件名，负载为 [`UpdateSnapshot`]。
 pub const STATE_EVENT: &str = "update-state";
 /// 公开更新源，设置页展示用。
-pub const RELEASE_URL: &str = "https://github.com/changexbc/agent-companion/releases/latest";
+pub const RELEASE_URL: &str = "https://github.com/Ikki6666/perch/releases/latest";
 const CONFIG_FILE: &str = "update-config.json";
 const BUSY_MESSAGE: &str = "更新任务正在进行中，请稍候";
 const NO_PACKAGE_MESSAGE: &str = "没有可安装的更新包，请先下载更新包";
@@ -653,6 +653,11 @@ fn open_release_page() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn release_url_targets_perch_github_repo() {
+        assert_eq!(RELEASE_URL, "https://github.com/Ikki6666/perch/releases/latest");
+    }
+
     use super::*;
 
     fn service() -> UpdateService {

@@ -21,7 +21,9 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": [],
+      "endpoints": [
+      "https://github.com/Ikki6666/perch/releases/latest/download/latest.json"
+    ],
       "pubkey": ""
     }
   },

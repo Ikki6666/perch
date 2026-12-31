@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BASE_URL, PLATFORMS, collect, merge, platformKeys } from '../scripts/update-manifest.mjs';
+import { BASE_URL, OWNER, REPO, PLATFORMS, collect, merge, platformKeys } from '../scripts/update-manifest.mjs';
 import { configure, main as configureMain } from '../scripts/configure-updater.mjs';
 
 const version = '0.2.0';
@@ -175,4 +175,12 @@ test('configure-updater gates tag builds and patches the config for CI', () => {
   assert.equal(fs.readFileSync(outputFile, 'utf8'), 'signing=enabled\n');
   assert.match(logs.join(''), /公钥指纹 sha256:[0-9a-f]{16}/);
   fs.rmSync(root, {recursive: true, force: true});
+});
+
+test('updater release endpoints target the Perch repository', () => {
+  assert.equal(OWNER, 'Ikki6666');
+  assert.equal(REPO, 'perch');
+  assert.equal(BASE_URL, 'https://github.com/Ikki6666/perch/releases/latest/download');
+  const tauriConfig = JSON.parse(fs.readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+  assert.ok(tauriConfig.plugins.updater.endpoints.includes(`${BASE_URL}/latest.json`));
 });

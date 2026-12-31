@@ -2,10 +2,15 @@
 //! their own transcripts. While the CLI process is alive we inspect its cwd,
 //! parent chain and allow-listed terminal environment variables. Nothing is
 //! written to the target process.
+#[cfg(target_os = "macos")]
 use crate::{now, session_host};
-use serde_json::{json, Map, Value};
+#[cfg(target_os = "macos")]
+use serde_json::{json, Map};
+use serde_json::Value;
+#[cfg(target_os = "macos")]
 use std::collections::HashMap;
 
+#[cfg(target_os = "macos")]
 const ENV_KEYS: &[&str] = &[
     "TERM_PROGRAM",
     "ITERM_SESSION_ID",
@@ -36,16 +41,19 @@ struct Process {
     command: String,
 }
 
+#[cfg(target_os = "macos")]
 fn basename(token: &str) -> &str {
     token.rsplit('/').next().unwrap_or(token)
 }
 
+#[cfg(target_os = "macos")]
 fn is_shell_wrapper(command: &str) -> bool {
     let first = command.split_whitespace().next().unwrap_or("");
     matches!(basename(first), "zsh" | "bash" | "sh")
         && command.split_whitespace().any(|token| token == "-c")
 }
 
+#[cfg(target_os = "macos")]
 fn command_matches(source: &str, command: &str) -> bool {
     if is_shell_wrapper(command)
         || command.contains("agent-studio-runtime")
@@ -75,6 +83,7 @@ fn command_matches(source: &str, command: &str) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn ancestor_terminal(command: &str) -> Option<(&'static str, &'static str, &'static str)> {
     [
         (
@@ -176,6 +185,7 @@ fn ancestor_terminal(command: &str) -> Option<(&'static str, &'static str, &'sta
     .map(|(_, bundle, app, term)| (bundle, app, term))
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn normalized_tty(value: &str) -> Option<String> {
     let value = value.trim();
     let digits = value
@@ -263,6 +273,7 @@ fn processes() -> Vec<Process> {
         .collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
 /// macOS prints `etime` as `[[dd-]hh:]mm:ss`.
 fn elapsed_seconds(value: &str) -> Option<i64> {
     let (days, rest) = match value.split_once('-') {
@@ -441,6 +452,7 @@ fn host_from_environment(
         .map(Value::Object)
 }
 
+#[cfg(target_os = "macos")]
 fn common_host(hosts: &[Value]) -> Option<Value> {
     let first = hosts.first()?.as_object()?;
     let mut common = Map::new();
@@ -454,6 +466,7 @@ fn common_host(hosts: &[Value]) -> Option<Value> {
 
 /// A resumed CLI session carries its id on the command line
 /// (`pi --session <id>`, `claude --resume <id>`, `opencode --session <id>`).
+#[cfg(any(target_os = "macos", test))]
 fn command_mentions_session(command: &str, session_id: &str) -> bool {
     let session_id = session_id.trim();
     if session_id.len() < 8 {
@@ -479,6 +492,7 @@ fn command_mentions_session(command: &str, session_id: &str) -> bool {
 /// For new sessions the CLI process starts right before its transcript file
 /// is created. Pick the youngest process that was already running at that
 /// moment instead of guessing between terminals sharing one project folder.
+#[cfg(target_os = "macos")]
 fn created_owner<'a>(matching: &[&'a Process], created_ms: i64) -> Option<&'a Process> {
     if created_ms <= 0 {
         return None;
@@ -602,6 +616,7 @@ pub fn capture(source: &str, cwd: &str, session_id: &str, created_ms: i64) -> Op
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn warp_environment_maps_to_the_warp_terminal() {
         let mut environment = HashMap::new();
@@ -620,6 +635,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn iterm_and_tmux_identifiers_are_preserved() {
         let mut environment = HashMap::new();
@@ -688,6 +704,7 @@ mod tests {
         assert!(created_owner(&matching, 0).is_none());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn ambiguous_processes_only_keep_the_fields_they_agree_on() {
         let warp = host_from_environment(
