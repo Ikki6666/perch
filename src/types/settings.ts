@@ -4,10 +4,12 @@
  * the shape it must produce; the JS file is checked against it with `@ts-check`.
  */
 
-export type SourceId = 'codex' | 'workbuddy' | 'codebuddy-ide' | 'codeg';
+export type SourceId = 'codex' | 'workbuddy' | 'dsh' | 'pi' | 'opencode' | 'claude-code' | 'codebuddy-ide' | 'codeg';
 
 export type AvatarStyle = 'animal' | 'bot';
 export type RailSize = 'small' | 'medium' | 'standard';
+export type QuickAgentId = 'codex' | 'workbuddy' | 'dsh';
+export type TrayIconId = 'bird' | 'cat' | 'spark' | 'paw';
 export type RailVisibleCount = 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
 export type RetentionHours = 0 | 0.5 | 24 | 168;
 export type AssignmentMode = 'auto' | 'fixed';
@@ -17,8 +19,8 @@ export type SeatAssignment = 'auto' | SourceId;
 export interface SourceConfig {
   enabled: boolean;
   path: string;
-  /** WorkBuddy only: watch run logs for sandbox approvals (they emit no hook events). */
-  logWatch?: boolean;
+  /** Codex only: additional CODEX_HOME directories watched and wired by explicit consent. */
+  additionalPaths?: string[];
 }
 
 export interface MonitorSettings {
@@ -83,9 +85,20 @@ export interface Settings {
  */
 export interface RailPreferences {
   avatarStyle: AvatarStyle;
+  /** Selected animal portrait, 0–9. */
+  avatarSlot: number;
+  /** Uploaded companion picture as a data URL; empty string uses the built-in portrait. */
+  avatarImage?: string;
   visibleCount: number;
   animation: boolean;
   size: RailSize;
+  /** Agent shortcuts shown beside the task header, in display order. */
+  quickAgents: QuickAgentId[];
+  trayIcon: TrayIconId;
+  trayShowRunning: boolean;
+  trayShowDone: boolean;
+  /** Native window opacity percentage, 55–100. */
+  windowOpacity: number;
 }
 
 export interface RailPreferencesState extends RailPreferences {

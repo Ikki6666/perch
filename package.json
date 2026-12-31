@@ -1,7 +1,7 @@
 {
-  "name": "agent-companion",
+  "name": "perch",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "npm run desktop:dev",

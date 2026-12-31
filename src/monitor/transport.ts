@@ -47,7 +47,7 @@ export function createBrowserNotifier({onSelect, storage, options}: BrowserNotif
       if (!(prefs?.desktop ?? enabled) || !('Notification' in globalThis) || Notification.permission !== 'granted') return;
       try {
         if (prefs?.sound) {try {const ctx = new AudioContext(), osc = ctx.createOscillator(), gain = ctx.createGain(); osc.connect(gain); gain.connect(ctx.destination); gain.gain.setValueAtTime(.035, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + .2); osc.frequency.value = 660; osc.start(); osc.stop(ctx.currentTime + .2); osc.onended = () => ctx.close();} catch {}}
-        const n = new Notification(`Agent Companion · ${alert.kind === 'wait' ? '需要确认' : alert.kind === 'done' ? '任务完成' : '任务失败'}`, {body: alert.title, tag: alert.id});
+        const n = new Notification(`Perch · ${alert.kind === 'wait' ? '需要确认' : alert.kind === 'done' ? '任务完成' : '任务失败'}`, {body: alert.title, tag: alert.id});
         n.onclick = () => {window.focus(); onSelect?.(alert.sessionId); n.close();};
       } catch { /* In-app notification remains available. */ }
     }

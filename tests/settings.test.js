@@ -13,7 +13,8 @@ test('settings persist atomically and reject invalid saves without replacing the
   const file=path.join(dir,'settings.json'),store=createSettingsStore(file);await store.load();const c=defaultSettings();c.sources.codex.enabled=false;c.scene.speed=4;c.scene.renderResolution='low';await store.save(c);
   const reread=createSettingsStore(file);assert.deepEqual(await reread.load(),c);
   await assert.rejects(store.save({...c,scene:{...c.scene,speed:999}}));assert.deepEqual(store.value,c);
-  assert.throws(()=>validateSettings({...c,schedule:{...c.schedule,start:'18:00',end:'09:00'}}));
+  assert.equal(validateSettings({...c,schedule:{...c.schedule,start:'18:00',end:'09:00'}}).schedule.start,'18:00');
+  assert.throws(()=>validateSettings({...c,schedule:{...c.schedule,start:'09:00',end:'09:00'}}));
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
 test('settings API actually disables sources, ignores disabled hooks, checks paths and survives restart',async()=>{
@@ -42,6 +43,19 @@ test('fixed source seats, discovery switch and retention control session assignm
  assert.deepEqual(assignSessions(['a'],[{...sessions[0],status:'done',endedAt:1}],2000,1,new Map(),new Set(),{retentionHours:0}),[null]);
 });
 
+test('task order follows the current user turn, not later model activity',()=>{
+ const sessions=[
+  {id:'older',source:'workbuddy',status:'running',startedAt:100,updatedAt:900},
+  {id:'newer',source:'workbuddy',status:'running',startedAt:200,updatedAt:200},
+ ];
+ assert.deepEqual(assignSessions([],sessions,1000,2),['newer','older']);
+ sessions[1].updatedAt=1000;
+ sessions[0].updatedAt=2000;
+ assert.deepEqual(assignSessions([],sessions,3000,2),['newer','older']);
+ sessions[0].startedAt=4000;
+ assert.deepEqual(assignSessions([],sessions,5000,2),['older','newer']);
+});
+
 test('avatar style defaults migrate, both styles persist, invalid style preserves saved settings',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'avatar-settings-'));
  try {
@@ -51,4 +65,18 @@ test('avatar style defaults migrate, both styles persist, invalid style preserve
   for(const style of ['bot','animal']){const next=store.value;next.monitor.avatarStyle=style;await store.save(next);const reload=createSettingsStore(file);await reload.load();assert.equal(reload.value.monitor.avatarStyle,style);}
   const invalid=store.value;invalid.monitor.avatarStyle='other';await assert.rejects(store.save(invalid));assert.equal(store.value.monitor.avatarStyle,'animal');
  } finally {await fs.rm(dir,{recursive:true,force:true});}
+});
+
+test('older settings gain Pi and OpenCode defaults without resetting existing choices',()=>{
+ const old=defaultSettings();
+ delete old.sources.pi;
+ delete old.sources.opencode;
+ delete old.sources['claude-code'];
+ old.sources.codex.enabled=false;
+ const migrated=validateSettings(old);
+ assert.equal(migrated.sources.codex.enabled,false);
+ assert.equal(migrated.sources.pi.enabled,true);
+ assert.equal(migrated.sources.opencode.enabled,true);
+ assert.equal(migrated.sources['claude-code'].enabled,true);
+ assert.throws(()=>validateSettings({version:1}));
 });

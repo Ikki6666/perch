@@ -71,6 +71,21 @@ export interface Session {
    * unknown host, both of which stay IDE hosts.
    */
   hostKind?: string;
+  terminalBundleId?: string;
+  terminalApp?: string;
+  terminalFocusUrl?: string;
+  terminalTty?: string;
+  itermSessionId?: string;
+  tmuxSocket?: string;
+  tmuxPane?: string;
+  kittyWindowId?: string;
+  kittyListenOn?: string;
+  weztermPane?: string;
+  zellijPaneId?: string;
+  zellijSessionName?: string;
+  cmuxSurfaceId?: string;
+  orcaTerminalHandle?: string;
+  applicationBundle?: string;
   /** Display name of an imported `custom:<id>` source, taken from its template. */
   sourceLabel?: string;
   externalId?: string;

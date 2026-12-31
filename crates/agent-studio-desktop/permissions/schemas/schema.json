@@ -319,6 +319,30 @@
           "markdownDescription": "Denies the collector_request command without any pre-configured scope."
         },
         {
+          "description": "Enables the discover_agents command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-discover-agents",
+          "markdownDescription": "Enables the discover_agents command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the discover_agents command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-discover-agents",
+          "markdownDescription": "Denies the discover_agents command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the focus_session_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-focus-session-host",
+          "markdownDescription": "Enables the focus_session_host command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the focus_session_host command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-focus-session-host",
+          "markdownDescription": "Denies the focus_session_host command without any pre-configured scope."
+        },
+        {
           "description": "Enables the monitor_state command without any pre-configured scope.",
           "type": "string",
           "const": "allow-monitor-state",
@@ -329,6 +353,18 @@
           "type": "string",
           "const": "deny-monitor-state",
           "markdownDescription": "Denies the monitor_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_agent_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-agent-app",
+          "markdownDescription": "Enables the open_agent_app command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_agent_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-agent-app",
+          "markdownDescription": "Denies the open_agent_app command without any pre-configured scope."
         },
         {
           "description": "Enables the open_integration_folder command without any pre-configured scope.",
@@ -403,6 +439,18 @@
           "markdownDescription": "Denies the rail_settings_set command without any pre-configured scope."
         },
         {
+          "description": "Enables the resume_cli_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resume-cli-session",
+          "markdownDescription": "Enables the resume_cli_session command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resume_cli_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resume-cli-session",
+          "markdownDescription": "Denies the resume_cli_session command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_hit_regions command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-hit-regions",
@@ -415,10 +463,22 @@
           "markdownDescription": "Denies the set_hit_regions command without any pre-configured scope."
         },
         {
-          "description": "Read local sessions, configure monitoring and control Agent Studio windows.\n#### This default permission set includes:\n\n- `allow-monitor-state`\n- `allow-rail-settings-get`\n- `allow-rail-settings-set`\n- `allow-rail-reset-position`\n- `allow-collector-request`\n- `allow-set-hit-regions`\n- `allow-close-settings`\n- `allow-open-view`\n- `allow-open-session-url`\n- `allow-open-integration-folder`",
+          "description": "Enables the start_window_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-window-drag",
+          "markdownDescription": "Enables the start_window_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_window_drag command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-window-drag",
+          "markdownDescription": "Denies the start_window_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Read local sessions, configure monitoring and control Agent Studio windows.\n#### This default permission set includes:\n\n- `allow-monitor-state`\n- `allow-rail-settings-get`\n- `allow-rail-settings-set`\n- `allow-rail-reset-position`\n- `allow-start-window-drag`\n- `allow-discover-agents`\n- `allow-collector-request`\n- `allow-set-hit-regions`\n- `allow-close-settings`\n- `allow-open-view`\n- `allow-open-session-url`\n- `allow-open-agent-app`\n- `allow-resume-cli-session`\n- `allow-focus-session-host`\n- `allow-open-integration-folder`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Read local sessions, configure monitoring and control Agent Studio windows.\n#### This default permission set includes:\n\n- `allow-monitor-state`\n- `allow-rail-settings-get`\n- `allow-rail-settings-set`\n- `allow-rail-reset-position`\n- `allow-collector-request`\n- `allow-set-hit-regions`\n- `allow-close-settings`\n- `allow-open-view`\n- `allow-open-session-url`\n- `allow-open-integration-folder`"
+          "markdownDescription": "Read local sessions, configure monitoring and control Agent Studio windows.\n#### This default permission set includes:\n\n- `allow-monitor-state`\n- `allow-rail-settings-get`\n- `allow-rail-settings-set`\n- `allow-rail-reset-position`\n- `allow-start-window-drag`\n- `allow-discover-agents`\n- `allow-collector-request`\n- `allow-set-hit-regions`\n- `allow-close-settings`\n- `allow-open-view`\n- `allow-open-session-url`\n- `allow-open-agent-app`\n- `allow-resume-cli-session`\n- `allow-focus-session-host`\n- `allow-open-integration-folder`"
         }
       ]
     }

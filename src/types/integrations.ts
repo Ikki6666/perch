@@ -2,7 +2,7 @@ import type { SourceId } from './settings.js';
 
 export interface IntegrationStatus {
   source: SourceId;
-  kind: 'hooks' | 'webhook';
+  kind: 'hooks' | 'webhook' | 'local';
   status: 'installed' | 'not_installed' | 'partial' | 'error' | 'unavailable' | 'pending';
   message: string;
   locations: string[];

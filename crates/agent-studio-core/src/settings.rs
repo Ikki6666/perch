@@ -1,15 +1,20 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-pub const SOURCES: [&str; 4] = ["codex", "workbuddy", "codebuddy-ide", "codeg"];
+pub const SOURCES: [&str; 8] = [
+    "codex",
+    "workbuddy",
+    "dsh",
+    "pi",
+    "opencode",
+    "claude-code",
+    "codebuddy-ide",
+    "codeg",
+];
 pub fn defaults() -> Value {
-    let mut sources: serde_json::Map<String, Value> = SOURCES
+    let sources: serde_json::Map<String, Value> = SOURCES
         .iter()
         .map(|s| (s.to_string(), json!({"enabled":true,"path":""})))
         .collect();
-    // WorkBuddy 沙箱审批不发送 hook；默认经由运行日志观察补充「待确认」信号。
-    if let Some(workbuddy) = sources.get_mut("workbuddy") {
-        workbuddy["logWatch"] = json!(true);
-    }
     json!({"version":1,"sources":sources,"monitor":{"avatarStyle":"animal","railVisibleCount":8,"autoDiscover":true,"retentionHours":0.5,"assignment":"auto","seats":["auto","auto","auto","auto","auto","auto","auto","auto"]},"scene":{"light":"day","weather":"clear","lightning":true,"door":false,"ceiling":false,"playing":true,"speed":1,"maxFps":60,"renderResolution":"native","showPerformance":false,"reducedMotion":false,"defaultView":"program"},"notifications":{"desktop":false,"wait":true,"error":true,"done":true,"sound":false},"general":{"mode":"live","rememberView":true},"schedule":{"enabled":false,"start":"09:00","end":"18:00","deferBusy":true}})
 }
 pub fn validate(v: &Value) -> Result<Value, String> {
@@ -17,7 +22,13 @@ pub fn validate(v: &Value) -> Result<Value, String> {
     if v["version"] != 1 {
         return Err("配置版本无效".into());
     }
+    if !v["sources"].is_object() {
+        return Err("Agent 配置无效".into());
+    }
     for id in SOURCES {
+        if v["sources"].get(id).is_none() {
+            continue;
+        }
         let p = v["sources"][id]["path"].as_str().ok_or("Agent 路径无效")?;
         if !v["sources"][id]["enabled"].is_boolean()
             || p.len() > 2048
@@ -29,19 +40,71 @@ pub fn validate(v: &Value) -> Result<Value, String> {
             return Err("Agent 配置无效".into());
         }
         let mut entry = json!({"enabled":v["sources"][id]["enabled"],"path":p.trim()});
-        if id == "workbuddy" {
-            let log_watch = &v["sources"][id]["logWatch"];
-            if !log_watch.is_null() && !log_watch.is_boolean() {
-                return Err("Agent 配置无效".into());
+        if id == "codex" {
+            let additional = match &v["sources"][id]["additionalPaths"] {
+                Value::Null => Vec::new(),
+                Value::Array(items) if items.len() <= 16 => items
+                    .iter()
+                    .map(|item| item.as_str().ok_or("Codex 附加路径无效"))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .map(str::trim)
+                    .map(|item| {
+                        if item.len() > 2048
+                            || item.contains('\0')
+                            || (!item.is_empty()
+                                && !item.starts_with("~/")
+                                && !Path::new(item).is_absolute())
+                        {
+                            Err("Codex 附加路径无效".into())
+                        } else if item.is_empty() {
+                            Ok(None)
+                        } else {
+                            Ok(Some(PathBuf::from(item)))
+                        }
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                _ => return Err("Codex 附加路径无效".into()),
+            };
+            let mut unique = Vec::new();
+            for path in additional {
+                if !unique.contains(&path) {
+                    unique.push(path);
+                }
             }
-            entry["logWatch"] = json!(log_watch.as_bool().unwrap_or(true));
+            if !unique.is_empty() {
+                entry["additionalPaths"] = json!(unique
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>());
+            }
         }
         d["sources"][id] = entry;
     }
     for group in ["monitor", "scene", "notifications", "general", "schedule"] {
         for (key, default) in defaults()[group].as_object().unwrap() {
-            if group == "scene" && ["maxFps", "renderResolution", "showPerformance", "weather", "lightning"].contains(&key.as_str()) && v[group].get(key).is_none() { continue; }
-            if group == "monitor" && ["railVisibleCount", "avatarStyle"].contains(&key.as_str()) && v[group].get(key).is_none() { continue; }
+            if group == "scene"
+                && [
+                    "maxFps",
+                    "renderResolution",
+                    "showPerformance",
+                    "weather",
+                    "lightning",
+                ]
+                .contains(&key.as_str())
+                && v[group].get(key).is_none()
+            {
+                continue;
+            }
+            if group == "monitor"
+                && ["railVisibleCount", "avatarStyle"].contains(&key.as_str())
+                && v[group].get(key).is_none()
+            {
+                continue;
+            }
             let value = &v[group][key];
             if value.is_null() || (default.is_boolean() && !value.is_boolean()) {
                 return Err("配置分组或开关无效".into());
@@ -51,14 +114,34 @@ pub fn validate(v: &Value) -> Result<Value, String> {
     }
     for (g, k, choices) in [
         ("monitor", "avatarStyle", json!(["animal", "bot"])),
-        ("monitor", "railVisibleCount", json!([3,4,5,6,7,8,9,10,11,12,13,14,15,16])),
+        (
+            "monitor",
+            "railVisibleCount",
+            json!([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
+        ),
         ("monitor", "retentionHours", json!([0, 0.5, 24, 168])),
         ("monitor", "assignment", json!(["auto", "fixed"])),
         ("scene", "light", json!(["day", "night", "auto"])),
-        ("scene", "weather", json!(["clear", "overcast", "rain", "downpour", "thunderstorm", "wind", "auto"])),
+        (
+            "scene",
+            "weather",
+            json!([
+                "clear",
+                "overcast",
+                "rain",
+                "downpour",
+                "thunderstorm",
+                "wind",
+                "auto"
+            ]),
+        ),
         ("scene", "speed", json!([1, 2, 4])),
         ("scene", "maxFps", json!([30, 60])),
-        ("scene", "renderResolution", json!(["native", "balanced", "low"])),
+        (
+            "scene",
+            "renderResolution",
+            json!(["native", "balanced", "low"]),
+        ),
         ("scene", "defaultView", json!(["all", "program", "device"])),
         ("general", "mode", json!(["live", "demo"])),
     ] {
@@ -88,29 +171,81 @@ pub fn validate(v: &Value) -> Result<Value, String> {
             Some(h * 60 + m)
         }
     };
-    if !matches!((time(&d["schedule"]["start"]),time(&d["schedule"]["end"])),(Some(a),Some(b)) if a<b)
+    if !matches!((time(&d["schedule"]["start"]),time(&d["schedule"]["end"])),(Some(a),Some(b)) if a!=b)
     {
-        return Err("上班时间必须早于下班时间".into());
+        return Err("免打扰起止时间不能相同".into());
     }
     Ok(d)
 }
 pub fn paths(home: &Path, v: &Value, source: &str) -> Vec<PathBuf> {
-    if let Some(p) = v["sources"][source]["path"]
+    let custom = v["sources"][source]["path"]
         .as_str()
-        .filter(|p| !p.is_empty())
-    {
+        .filter(|p| !p.is_empty());
+    if let Some(p) = custom {
         if source == "codebuddy-ide" && p.ends_with(".vscdb") {
             return vec![home.join(".codebuddy"), home.join(".codebuddycn")];
         }
-        return vec![if let Some(s) = p.strip_prefix("~/") {
+        let primary = if let Some(s) = p.strip_prefix("~/") {
             home.join(s)
         } else {
-            p.into()
-        }];
+            PathBuf::from(p)
+        };
+        if source != "codex" {
+            return vec![primary];
+        }
+        let mut roots = vec![primary];
+        for path in v["sources"]["codex"]["additionalPaths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let resolved = if let Some(rest) = path.strip_prefix("~/") {
+                home.join(rest)
+            } else {
+                PathBuf::from(path)
+            };
+            if !roots.contains(&resolved) {
+                roots.push(resolved);
+            }
+        }
+        return roots;
     }
     match source {
-        "codex" => vec![home.join(".codex")],
+        "codex" => {
+            let mut roots = vec![home.join(".codex")];
+            for path in v["sources"]["codex"]["additionalPaths"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let resolved = if let Some(rest) = path.strip_prefix("~/") {
+                    home.join(rest)
+                } else {
+                    PathBuf::from(path)
+                };
+                if !roots.contains(&resolved) {
+                    roots.push(resolved);
+                }
+            }
+            roots
+        }
         "workbuddy" => vec![home.join(".workbuddy-ai"), home.join(".workbuddy")],
+        "dsh" => vec![home.join(".dsh")],
+        "pi" => vec![std::env::var_os("PI_CODING_AGENT_DIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".pi/agent"))],
+        "opencode" => vec![std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join("opencode"))
+            .unwrap_or_else(|| home.join(".local/share/opencode"))],
+        "claude-code" => vec![std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".claude"))],
         "codebuddy-ide" => vec![home.join(".codebuddy"), home.join(".codebuddycn")],
         "codeg" => [
             "Library/Application Support/app.codeg/codeg.db",
@@ -129,8 +264,14 @@ mod frame_rate_tests {
     #[test]
     fn avatar_style_migrates_and_validates() {
         let mut value = defaults();
-        value["monitor"].as_object_mut().unwrap().remove("avatarStyle");
-        assert_eq!(validate(&value).unwrap()["monitor"]["avatarStyle"], "animal");
+        value["monitor"]
+            .as_object_mut()
+            .unwrap()
+            .remove("avatarStyle");
+        assert_eq!(
+            validate(&value).unwrap()["monitor"]["avatarStyle"],
+            "animal"
+        );
         for mode in ["animal", "bot"] {
             value["monitor"]["avatarStyle"] = json!(mode);
             assert_eq!(validate(&value).unwrap()["monitor"]["avatarStyle"], mode);
@@ -141,8 +282,14 @@ mod frame_rate_tests {
     #[test]
     fn render_resolution_migrates_and_validates() {
         let mut value = defaults();
-        value["scene"].as_object_mut().unwrap().remove("renderResolution");
-        assert_eq!(validate(&value).unwrap()["scene"]["renderResolution"], "native");
+        value["scene"]
+            .as_object_mut()
+            .unwrap()
+            .remove("renderResolution");
+        assert_eq!(
+            validate(&value).unwrap()["scene"]["renderResolution"],
+            "native"
+        );
         for mode in ["native", "balanced", "low"] {
             value["scene"]["renderResolution"] = json!(mode);
             assert_eq!(validate(&value).unwrap()["scene"]["renderResolution"], mode);
@@ -169,23 +316,38 @@ mod frame_rate_tests {
         );
     }
     #[test]
-    fn workbuddy_log_watch_defaults_on_and_validates_boolean() {
+    fn missing_new_sources_migrate_to_defaults_without_resetting_existing_choices() {
         let mut value = defaults();
-        assert_eq!(value["sources"]["workbuddy"]["logWatch"], true);
-        value["sources"]["workbuddy"]
+        value["sources"].as_object_mut().unwrap().remove("pi");
+        value["sources"].as_object_mut().unwrap().remove("opencode");
+        value["sources"]
             .as_object_mut()
             .unwrap()
-            .remove("logWatch");
-        assert_eq!(
-            validate(&value).unwrap()["sources"]["workbuddy"]["logWatch"],
-            true
-        );
-        value["sources"]["workbuddy"]["logWatch"] = json!(false);
-        assert_eq!(
-            validate(&value).unwrap()["sources"]["workbuddy"]["logWatch"],
-            false
-        );
-        value["sources"]["workbuddy"]["logWatch"] = json!("yes");
+            .remove("claude-code");
+        value["sources"]["codex"]["enabled"] = json!(false);
+        let migrated = validate(&value).unwrap();
+        assert_eq!(migrated["sources"]["codex"]["enabled"], false);
+        assert_eq!(migrated["sources"]["pi"]["enabled"], true);
+        assert_eq!(migrated["sources"]["opencode"]["enabled"], true);
+        assert_eq!(migrated["sources"]["claude-code"]["enabled"], true);
+        assert!(validate(&json!({"version":1})).is_err());
+    }
+    #[test]
+    fn codex_additional_homes_are_validated_and_deduplicated() {
+        let home = Path::new("/tmp/studio-home");
+        let mut value = defaults();
+        value["sources"]["codex"]["additionalPaths"] = json!([
+            "~/.codex-profiles/shanghai/codex-home",
+            "~/.codex-profiles/shanghai/codex-home",
+            "/Volumes/codex/work"
+        ]);
+        let validated = validate(&value).unwrap();
+        let roots = paths(home, &validated, "codex");
+        assert_eq!(roots[0], home.join(".codex"));
+        assert_eq!(roots[1], home.join(".codex-profiles/shanghai/codex-home"));
+        assert_eq!(roots[2], PathBuf::from("/Volumes/codex/work"));
+        assert_eq!(roots.len(), 3);
+        value["sources"]["codex"]["additionalPaths"] = json!(["relative/path"]);
         assert!(validate(&value).is_err());
     }
 }

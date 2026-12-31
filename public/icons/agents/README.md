@@ -5,4 +5,5 @@ Task-source identification icons, extracted from locally installed official appl
 - codeg.png: codeg.app/Contents/Resources/icon.icns
 - grok.png: grok.com/images/apple-touch-icon.png (official Grok web app icon; no official Grok desktop app installed)
 - codebuddy-vscode.png: tencent-cloud.coding-copilot extension resources/copilot.png (the plugin's own mark)
+- pi.png / opencode.png / claude-code.png: CodeIsland `Resources/cli-icons/` (MIT), used to identify these CLI sessions
 Resized to 128 px with macOS sips. Marks belong to their respective owners.

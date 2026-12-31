@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://agent-companion.local/schemas/custom-agent-hooks-v1.json",
-  "title": "Agent Companion 自定义 Hook 模板 v1",
-  "description": "声明式模板：把第三方工具推送的原始 JSON 映射为 Agent Companion 的标准事件。模板是数据，不会被应用执行；应用也不会自动安装或卸载第三方 Hook。字段语义必须与目标工具实际发送的载荷一致。",
+  "title": "Perch 自定义 Hook 模板 v1",
+  "description": "声明式模板：把第三方工具推送的原始 JSON 映射为 Perch 的标准事件。模板是数据，不会被应用执行；应用也不会自动安装或卸载第三方 Hook。字段语义必须与目标工具实际发送的载荷一致。",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "id", "name", "transport", "mapping", "events"],

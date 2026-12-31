@@ -8,11 +8,16 @@ Read local sessions, configure monitoring and control Agent Studio windows.
 - `allow-rail-settings-get`
 - `allow-rail-settings-set`
 - `allow-rail-reset-position`
+- `allow-start-window-drag`
+- `allow-discover-agents`
 - `allow-collector-request`
 - `allow-set-hit-regions`
 - `allow-close-settings`
 - `allow-open-view`
 - `allow-open-session-url`
+- `allow-open-agent-app`
+- `allow-resume-cli-session`
+- `allow-focus-session-host`
 - `allow-open-integration-folder`
 
 ## Permission Table
@@ -79,6 +84,58 @@ Denies the collector_request command without any pre-configured scope.
 <tr>
 <td>
 
+`agent-studio:allow-discover-agents`
+
+</td>
+<td>
+
+Enables the discover_agents command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:deny-discover-agents`
+
+</td>
+<td>
+
+Denies the discover_agents command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:allow-focus-session-host`
+
+</td>
+<td>
+
+Enables the focus_session_host command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:deny-focus-session-host`
+
+</td>
+<td>
+
+Denies the focus_session_host command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `agent-studio:allow-monitor-state`
 
 </td>
@@ -98,6 +155,32 @@ Enables the monitor_state command without any pre-configured scope.
 <td>
 
 Denies the monitor_state command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:allow-open-agent-app`
+
+</td>
+<td>
+
+Enables the open_agent_app command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:deny-open-agent-app`
+
+</td>
+<td>
+
+Denies the open_agent_app command without any pre-configured scope.
 
 </td>
 </tr>
@@ -261,6 +344,32 @@ Denies the rail_settings_set command without any pre-configured scope.
 <tr>
 <td>
 
+`agent-studio:allow-resume-cli-session`
+
+</td>
+<td>
+
+Enables the resume_cli_session command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:deny-resume-cli-session`
+
+</td>
+<td>
+
+Denies the resume_cli_session command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `agent-studio:allow-set-hit-regions`
 
 </td>
@@ -280,6 +389,32 @@ Enables the set_hit_regions command without any pre-configured scope.
 <td>
 
 Denies the set_hit_regions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:allow-start-window-drag`
+
+</td>
+<td>
+
+Enables the start_window_drag command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-studio:deny-start-window-drag`
+
+</td>
+<td>
+
+Denies the start_window_drag command without any pre-configured scope.
 
 </td>
 </tr>

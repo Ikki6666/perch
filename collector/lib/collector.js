@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import { Hub } from './hub.js';
 import { WorkBuddyPoller, defaultWorkBuddyPaths } from './workbuddy.js';
+import { DshPoller } from './dsh.js';
 import { CodeBuddyIdePoller, defaultCodeBuddyPaths } from './codebuddy-ide.js';
 import { CodexLivePoller } from './codex-live.js';
 import { CodexReadStateObserver } from './codex-read-state.js';
@@ -16,14 +17,16 @@ const DETAIL_MAX=200;
 const hookBinary=home=>path.join(home,'.agent-studio/bin',process.platform==='win32'?'agent-studio-runtime-v1.exe':'agent-studio-runtime-v1');
 const shellQuote=value=>`'${String(value).replaceAll("'","'\\''")}'`;
 export function createCollector({ home=os.homedir(),intervalMs=2000,monitorUrl=`http://127.0.0.1:${process.env.MONITOR_PORT||8849}`,settingsFile=path.join(home,'.agent-studio','settings.json')}={}){
- const hub=new Hub(),store=createSettingsStore(settingsFile);let initialized=false,started=false,pollers={},timer,stopped=false,chain=Promise.resolve(),codexReadState;
+ const hub=new Hub(),store=createSettingsStore(settingsFile);let initialized=false,started=false,pollers={},timer,stopped=false,chain=Promise.resolve(),codexReadState,automatic=new Set();
  const custom=createCustomStore(home),customEngine=createCustomEngine(),customDiagnostics=[],customStats=new Map();
  const serial=fn=>{const result=chain.then(fn);chain=result.catch(()=>{});return result;};
  const resolve=p=>p.startsWith('~/')?path.join(home,p.slice(2)):p;
- function paths(id,config){const custom=config.sources[id].path;if(custom && !(id==='codebuddy-ide'&&custom.endsWith('.vscdb'))){const p=resolve(custom);if(!path.isAbsolute(p))throw Error('数据路径必须为绝对路径或以 ~/ 开头');return [p];}return id==='codex'?[path.join(home,'.codex')]:id==='workbuddy'?defaultWorkBuddyPaths(home):id==='codeg'?defaultCodegDbPaths(home):defaultCodeBuddyPaths(home);}
+ function paths(id,config){const custom=config.sources[id].path;if(custom && !(id==='codebuddy-ide'&&custom.endsWith('.vscdb'))){const p=resolve(custom);if(!path.isAbsolute(p))throw Error('数据路径必须为绝对路径或以 ~/ 开头');const roots=[p];if(id==='codex')for(const extra of config.sources.codex.additionalPaths||[]){const e=resolve(extra);if(!path.isAbsolute(e))throw Error('Codex 附加路径无效');if(!roots.includes(e))roots.push(e);}return roots;}if(id==='codex'){const roots=[path.join(home,'.codex')];for(const extra of config.sources.codex.additionalPaths||[]){const e=resolve(extra);if(!path.isAbsolute(e))throw Error('Codex 附加路径无效');if(!roots.includes(e))roots.push(e);}return roots;}if(id==='pi'){const env=process.env.PI_CODING_AGENT_DIR;return [env&&path.isAbsolute(env)?env:path.join(home,'.pi','agent')];}if(id==='opencode'){const env=process.env.XDG_DATA_HOME;return [path.join(env&&path.isAbsolute(env)?env:path.join(home,'.local','share'),'opencode')];}if(id==='claude-code'){const env=process.env.CLAUDE_CONFIG_DIR;return [env&&path.isAbsolute(env)?env:path.join(home,'.claude')];}return id==='workbuddy'?defaultWorkBuddyPaths(home):id==='dsh'?[path.join(home,'.dsh')]:id==='codeg'?defaultCodegDbPaths(home):defaultCodeBuddyPaths(home);}
  function make(id,c){const p=paths(id,c)[0],custom=!!c.sources[id].path;
   if(id==='codex'){codexReadState=new CodexReadStateObserver(path.join(p,'.codex-global-state.json'));return new CodexLivePoller(hub,{home,monitorUrl,dataDir:p});}
   if(id==='workbuddy')return new WorkBuddyPoller(hub,{home,monitorUrl,dataDir:custom?p:null});
+  if(id==='dsh')return new DshPoller(hub,{home,dataDir:p});
+  if(id==='pi'||id==='opencode'||id==='claude-code')return null;
   if(id==='codeg')return new CodegHooks(hub,{home,dbPaths:custom?[p]:defaultCodegDbPaths(home)});
   return new CodeBuddyIdePoller(hub,{home,monitorUrl,dataDir:custom && !String(c.sources[id].path).endsWith('.vscdb')?p:null});
  }
@@ -114,7 +117,7 @@ export function createCollector({ home=os.homedir(),intervalMs=2000,monitorUrl=`
   if(!policy||Array.isArray(policy)||typeof policy!=='object'||Object.entries(policy).some(([id,v])=>!SOURCE_IDS.includes(id)||typeof v!=='boolean'))throw Error('接入策略无效');
   before=effectiveSettings;
   next=structuredClone(next);
-  for(const id of SOURCE_IDS)if(policy[id]===false)next.sources[id].enabled=false;
+  automatic=new Set(SOURCE_IDS.filter(id=>policy[id]===true));
   effectiveSettings=next;
   for(const id of SOURCE_IDS){
    if(before&&JSON.stringify(before.sources[id])===JSON.stringify(next.sources[id]))continue;
@@ -122,8 +125,9 @@ export function createCollector({ home=os.homedir(),intervalMs=2000,monitorUrl=`
    clear(id);
    if(id!=='codeg'||next.sources[id].enabled)delete pollers[id];
    if(next.sources[id].enabled){
-    pollers[id]=make(id,next);
-    if(started)await pollers[id].install(monitorUrl);
+    const nextPoller=make(id,next);
+    if(nextPoller)pollers[id]=nextPoller;else delete pollers[id];
+    if(started&&automatic.has(id)&&typeof pollers[id]?.install==='function')await pollers[id].install(monitorUrl);
    }else{
     // Keep the disabled adapter only to retry removal of our own callback.
     if(id==='codeg'&&!pollers[id]){
@@ -148,8 +152,8 @@ export function createCollector({ home=os.homedir(),intervalMs=2000,monitorUrl=`
   customIntegrationsSet:payload=>serial(async()=>{await ensure();return customManage(payload);}),
   customPreview:payload=>serial(async()=>{await ensure();return customPreview(payload);}),
   updateSettings:input=>serial(async()=>{await ensure();const next=validateSettings(input);for(const id of SOURCE_IDS)paths(id,next);const before=store.value;await store.save(next);await rebuild(before,next);await pollNow();return store.value;}),
-  async checkSource({source,path:custom=''}){if(!SOURCE_IDS.includes(source)||typeof custom!=='string')throw Error('未知 Agent 来源');const config=store.value;config.sources[source].path=custom;const candidates=paths(source,config),found=[];for(const p of candidates){try{const st=await fs.stat(p);await fs.access(p,fs.constants.R_OK);if(['codex','workbuddy','codebuddy-ide'].includes(source)?!st.isDirectory():!st.isFile()&&!st.isDirectory())continue;found.push(p);}catch{}}return {ok:found.length>0,paths:found,detail:found.length?'路径可读取；会话状态以监听结果为准':'未找到可读取的数据路径，请检查路径或先运行该 Agent'};},
-  async start(){await serial(async()=>{await ensure();started=true;await pollers.codeg?.install(monitorUrl);await pollers.codex?.install(monitorUrl);await pollers.workbuddy?.install(monitorUrl);await pollers['codebuddy-ide']?.install(monitorUrl);await pollNow();});const loop=async()=>{if(stopped)return;try{await serial(pollNow);}catch{}if(!stopped)timer=setTimeout(loop,intervalMs);};timer=setTimeout(loop,intervalMs);},
+  async checkSource({source,path:custom=''}){if(!SOURCE_IDS.includes(source)||typeof custom!=='string')throw Error('未知 Agent 来源');const config=store.value;config.sources[source].path=custom;const candidates=paths(source,config),found=[];for(const p of candidates){try{const st=await fs.stat(p);await fs.access(p,fs.constants.R_OK);if(['codex','workbuddy','dsh','pi','opencode','claude-code','codebuddy-ide'].includes(source)?!st.isDirectory():!st.isFile()&&!st.isDirectory())continue;found.push(p);}catch{}}return {ok:found.length>0,paths:found,detail:found.length?'路径可读取；会话状态以监听结果为准':'未找到可读取的数据路径，请检查路径或先运行该 Agent'};},
+  async start(){await serial(async()=>{await ensure();started=true;for(const id of automatic)if(typeof pollers[id]?.install==='function')await pollers[id].install(monitorUrl);await pollNow();});const loop=async()=>{if(stopped)return;try{await serial(pollNow);}catch{}if(!stopped)timer=setTimeout(loop,intervalMs);};timer=setTimeout(loop,intervalMs);},
   async stop(){stopped=true;clearTimeout(timer);await serial(async()=>{await pollers.codeg?.disable();});}
  };
 }

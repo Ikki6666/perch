@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-resume-cli-session"
+description = "Enables the resume_cli_session command without any pre-configured scope."
+commands.allow = ["resume_cli_session"]
+
+[[permission]]
+identifier = "deny-resume-cli-session"
+description = "Denies the resume_cli_session command without any pre-configured scope."
+commands.deny = ["resume_cli_session"]

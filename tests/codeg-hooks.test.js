@@ -76,6 +76,8 @@ async function fixture(t) {
  db.exec("INSERT INTO conversation VALUES(214,'Build feature','codex','thr-native',1,'in_progress',NULL,'regular'); INSERT INTO folder VALUES(1,'/project/test');");db.close();
  const settings=defaultSettings();for(const [id,s]of Object.entries(settings.sources))s.enabled=id==='codeg';
  await fs.mkdir(path.join(home,'.agent-studio'),{recursive:true});await fs.writeFile(path.join(home,'.agent-studio/settings.json'),JSON.stringify(settings));
+ // Hook installation/registration is explicit opt-in; these tests exercise that approved path.
+ await fs.writeFile(path.join(home,'.agent-studio/integrations.json'),JSON.stringify({codeg:true}));
  return {home,dbPath,state,settings};
 }
 function addChild(dbPath,{id=215,parent=214,kind='delegate',title='Child task',externalId='thr-child'}={}) {

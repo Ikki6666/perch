@@ -30,7 +30,11 @@ fn events(source: &str) -> &[&str] {
 fn files(c: &Collector, source: &str) -> Vec<PathBuf> {
     let custom = text(&c.settings["sources"][source]["path"]);
     match source {
-        "codex" => vec![c.paths(source)[0].join("hooks.json")],
+        "codex" => c
+            .paths(source)
+            .into_iter()
+            .map(|path| path.join("hooks.json"))
+            .collect(),
         "workbuddy" => workbuddy_settings_files(&c.home, &custom),
         _ => codebuddy_settings_files(&c.home, &custom),
     }
@@ -53,6 +57,54 @@ fn command(c: &Collector, source: &str, file: &Path) -> String {
             None
         },
     )
+}
+fn local_source(source: &str) -> bool {
+    matches!(source, "dsh" | "pi" | "opencode" | "claude-code")
+}
+fn local_name(source: &str) -> &str {
+    match source {
+        "dsh" => "DSH",
+        "pi" => "Pi",
+        "opencode" => "OpenCode",
+        "claude-code" => "Claude Code",
+        _ => source,
+    }
+}
+fn local_status(c: &Collector, source: &str) -> Value {
+    let locations = c.paths(source);
+    let readable = match source {
+        "opencode" => locations
+            .iter()
+            .any(|path| path.is_file() || path.join("opencode.db").is_file()),
+        _ => locations.iter().any(|path| path.is_dir()),
+    };
+    let (ready, missing) = match source {
+        "pi" => (
+            "只读监听 Pi 会话日志，无需修改 Pi 配置",
+            "未找到 Pi 会话目录，请先启动 Pi 或设置数据目录",
+        ),
+        "opencode" => (
+            "只读监听 OpenCode 本地会话库，无需修改 OpenCode 配置",
+            "未找到 OpenCode 会话数据库，请先启动 OpenCode 或设置数据目录",
+        ),
+        "claude-code" => (
+            "只读监听 Claude Code 会话日志，无需修改 Claude Code 配置",
+            "未找到 Claude Code 会话目录，请先启动 Claude Code 或设置数据目录",
+        ),
+        _ => (
+            "只读监听 DSH 会话投影，无需修改 DSH 配置",
+            "未找到 DSH 数据目录，请先启动 DeepSeek Harness",
+        ),
+    };
+    json!({
+        "source":source,
+        "kind":"local",
+        "status":if readable {"installed"} else {"unavailable"},
+        "message":if readable {ready} else {missing},
+        "locations":locations,
+        "automatic":false,
+        "lastEventAt":c.last_hook_at.get(source),
+    })
 }
 // Match complete commands at known application-owned locations, never substring names.
 fn owned(c: &Collector, source: &str, file: &Path, value: &Value) -> bool {
@@ -204,6 +256,9 @@ pub fn install_hooks(c: &Collector) -> Result<(), String> {
 }
 pub fn get(c: &Collector) -> Value {
     let sources: Vec<_> = SOURCES.iter().map(|source| {
+        if local_source(source) {
+            return local_status(c, source);
+        }
         let locations = if *source == "codeg" { c.paths(source) } else { files(c,source) };
         let result = if *source == "codeg" { c.inspect_codeg_webhook() } else {
             (|| {
@@ -234,6 +289,12 @@ pub fn set(c: &mut Collector, p: &Value) -> Result<Value, String> {
         Some("uninstall") => false,
         _ => return Err("未知接入操作".into()),
     };
+    if local_source(source) {
+        return Err(format!(
+            "{} 使用只读本地数据监听，不需要安装 Hooks 或修改配置",
+            local_name(source)
+        ));
+    }
     if source == "codeg" && install && c.settings["sources"][source]["enabled"] != true {
         return Err("请先开启 Codeg 监听，再注册 Webhook".into());
     }
@@ -284,7 +345,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|r| r["source"] != "codeg")
+            .filter(|r| r["source"] != "codeg" && r["kind"] != "local")
             .all(|r| r["status"] == "not_installed" && r["automatic"] == false));
         set(
             &mut restarted,
@@ -294,7 +355,11 @@ mod tests {
         assert_eq!(get(&restarted)["sources"][0]["status"], "installed");
         let codex_hooks = read(&home.join(".codex/hooks.json")).unwrap();
         for event in CODEX_EVENTS {
-            assert_eq!(codex_hooks["hooks"][event][0]["hooks"][0]["async"], Value::Null, "{event} must complete before Codex leaves the turn");
+            assert_eq!(
+                codex_hooks["hooks"][event][0]["hooks"][0]["async"],
+                Value::Null,
+                "{event} must complete before Codex leaves the turn"
+            );
         }
         std::fs::write(home.join(".codex/hooks.json"), "malformed").unwrap();
         assert_eq!(get(&restarted)["sources"][0]["status"], "error");
@@ -310,6 +375,31 @@ mod tests {
             std::fs::read_to_string(home.join(".codex/hooks.json")).unwrap(),
             "malformed"
         );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn pi_and_opencode_are_local_observers_without_hook_mutation() {
+        let home =
+            std::env::temp_dir().join(format!("integrations-local-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(home.join(".pi/agent")).unwrap();
+        std::fs::create_dir_all(home.join(".local/share/opencode")).unwrap();
+        std::fs::create_dir_all(home.join(".claude/projects")).unwrap();
+        std::fs::write(home.join(".local/share/opencode/opencode.db"), []).unwrap();
+        let mut c = Collector::new(home.clone()).unwrap();
+        let status = get(&c);
+        for source in ["pi", "opencode", "claude-code"] {
+            let item = status["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["source"] == source)
+                .unwrap();
+            assert_eq!(item["kind"], "local");
+            assert_eq!(item["status"], "installed");
+            assert_eq!(item["automatic"], false);
+            assert!(set(&mut c, &json!({"source":source,"action":"install"})).is_err());
+        }
+        assert!(!home.join(".pi/agent/settings.json").exists());
         std::fs::remove_dir_all(home).unwrap();
     }
 }

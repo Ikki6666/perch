@@ -27,14 +27,16 @@ export interface HitRegion {
   y: number;
   width: number;
   height: number;
-  cursor?: 'pointer' | 'grab';
+  cursor?: 'pointer' | 'grab' | 'default';
+  drag?: 'gesture';
 }
 
 export type SurfaceKind = 'surface' | 'control';
 
 interface Registration {
   element: HTMLElement;
-  cursor: 'pointer' | 'grab';
+  cursor: 'pointer' | 'grab' | 'default';
+  drag?: 'gesture';
 }
 
 export interface HitRegionOptions {
@@ -48,21 +50,27 @@ export function createHitRegions({ isBlocked }: HitRegionOptions) {
   let queued = false;
   let last = '';
 
-  const remember = (map: Map<string, Registration>, id: string, element: HTMLElement | null, cursor: Registration['cursor']) => {
-    if (element) map.set(id, { element, cursor });
+  const remember = (
+    map: Map<string, Registration>,
+    id: string,
+    element: HTMLElement | null,
+    cursor: Registration['cursor'],
+    drag?: Registration['drag'],
+  ) => {
+    if (element) map.set(id, { element, cursor, drag });
     else map.delete(id);
   };
 
   /** A clickable region: the element's own box, no padding. */
-  const regionOf = ({ element, cursor }: Registration): HitRegion => {
+  const regionOf = ({ element, cursor, drag }: Registration): HitRegion => {
     const rect = element.getBoundingClientRect();
-    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, cursor };
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, cursor, drag };
   };
 
   /** A surface: the element's box grown by 10px, so a near miss still lands. */
-  const surfaceOf = ({ element }: Registration): HitRegion => {
+  const surfaceOf = ({ element, cursor, drag }: Registration): HitRegion => {
     const rect = element.getBoundingClientRect();
-    return { x: rect.x - 10, y: rect.y - 10, width: rect.width + 20, height: rect.height + 20 };
+    return { x: rect.x - 10, y: rect.y - 10, width: rect.width + 20, height: rect.height + 20, cursor, drag };
   };
 
   /**
@@ -122,8 +130,14 @@ export function createHitRegions({ isBlocked }: HitRegionOptions) {
   }
 
   return {
-    register(id: string, kind: SurfaceKind, element: HTMLElement | null, cursor: Registration['cursor'] = 'pointer') {
-      remember(kind === 'surface' ? surfaces : controls, id, element, cursor);
+    register(
+      id: string,
+      kind: SurfaceKind,
+      element: HTMLElement | null,
+      cursor: Registration['cursor'] = 'pointer',
+      drag?: Registration['drag'],
+    ) {
+      remember(kind === 'surface' ? surfaces : controls, id, element, cursor, drag);
       sync();
     },
     unregister(id: string, kind: SurfaceKind) {

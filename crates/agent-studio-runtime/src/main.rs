@@ -1,15 +1,10 @@
 mod integrations;
-use integrations::install_hooks;
-use agent_studio_core::{
-    adapters::{
-        Collector,
-    },
-    atomic_json, now, text,
-};
+use agent_studio_core::{adapters::Collector, atomic_json, now, text};
 use agent_studio_runtime::{
     arg_value, call, codebuddy_edition_from_host, endpoint, home, PROTOCOL,
 };
 use fs2::FileExt;
+use integrations::install_hooks;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
@@ -17,6 +12,71 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+const HOST_ENV_KEYS: &[&str] = &[
+    "TERM_PROGRAM",
+    "__CFBundleIdentifier",
+    "TERM_SESSION_ID",
+    "ITERM_SESSION_ID",
+    "TMUX",
+    "TMUX_PANE",
+    "KITTY_WINDOW_ID",
+    "KITTY_LISTEN_ON",
+    "WEZTERM_PANE",
+    "GHOSTTY_RESOURCES_DIR",
+    "VSCODE_PID",
+    "VSCODE_IPC_HOOK_CLI",
+    "WARP_IS_LOCAL_SHELL_SESSION",
+    "WARP_FOCUS_URL",
+    "WARP_TERMINAL_SESSION_UUID",
+    "WARP_SESSION_ID",
+    "CMUX_SURFACE_ID",
+    "ZELLIJ",
+    "ZELLIJ_PANE_ID",
+    "ZELLIJ_SESSION_NAME",
+    "ORCA_TERMINAL_HANDLE",
+    "ORCA_WORKTREE_ID",
+];
+
+fn host_environment() -> Value {
+    let mut host = serde_json::Map::new();
+    for key in HOST_ENV_KEYS {
+        let Ok(value) = std::env::var(key) else {
+            continue;
+        };
+        let value: String = value
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(512)
+            .collect();
+        if !value.is_empty() {
+            host.insert((*key).to_owned(), json!(value));
+        }
+    }
+    Value::Object(host)
+}
+fn quiet_now(settings: &Value) -> bool {
+    if settings["schedule"]["enabled"] != true {
+        return false;
+    }
+    let parse = |value: &Value| -> Option<u16> {
+        let (hour, minute) = value.as_str()?.split_once(':')?;
+        Some(hour.parse::<u16>().ok()? * 60 + minute.parse::<u16>().ok()?)
+    };
+    let (Some(start), Some(end)) = (
+        parse(&settings["schedule"]["start"]),
+        parse(&settings["schedule"]["end"]),
+    ) else {
+        return false;
+    };
+    use chrono::Timelike;
+    let time = chrono::Local::now();
+    let current = time.hour() as u16 * 60 + time.minute() as u16;
+    if start < end {
+        current >= start && current < end
+    } else {
+        current >= start || current < end
+    }
+}
 fn main() {
     let result = match std::env::args().nth(1).as_deref() {
         Some("hook") => (|| -> Result<(), String> {
@@ -30,8 +90,18 @@ fn main() {
                 let _ = std::io::stdout().flush();
             }
             if let Ok(mut p) = serde_json::from_slice::<Value>(&bytes) {
-                let codex_stop = agent == "codex" && matches!(p["hook_event_name"].as_str().or(p["hookEventName"].as_str()), Some("Stop" | "Interrupt" | "SessionEnd"));
+                let codex_stop = agent == "codex"
+                    && matches!(
+                        p["hook_event_name"]
+                            .as_str()
+                            .or(p["hookEventName"].as_str()),
+                        Some("Stop" | "Interrupt" | "SessionEnd")
+                    );
                 p["agent_source"] = json!(agent);
+                let host = host_environment();
+                if host.as_object().is_some_and(|value| !value.is_empty()) {
+                    p["host"] = host;
+                }
                 if let Some(edition) = arg_value("--edition") {
                     p["agent_edition"] = json!(edition);
                 } else if agent == "codebuddy-ide"
@@ -45,10 +115,15 @@ fn main() {
                     // Stop expects JSON output. Report delivery failures to
                     // Codex instead of silently leaving the session running.
                     if let Err(delivery) = call(&home(), "hook", p.clone()) {
-                        match agent_studio_core::codex_recovery::record_offline_terminal(&home(), &p) {
-                            Ok(true) => {},
+                        match agent_studio_core::codex_recovery::record_offline_terminal(
+                            &home(),
+                            &p,
+                        ) {
+                            Ok(true) => {}
                             Ok(false) => return Err(delivery),
-                            Err(persist) => return Err(format!("{delivery}; 离线结束事件保存失败：{persist}")),
+                            Err(persist) => {
+                                return Err(format!("{delivery}; 离线结束事件保存失败：{persist}"))
+                            }
                         }
                     }
                     println!("{{}}");
@@ -89,7 +164,8 @@ fn custom_hook() -> Result<(), String> {
     if bytes.len() as u64 > agent_studio_core::custom::limits::PAYLOAD_BYTES {
         return Err("载荷超过 1 MiB 上限".into());
     }
-    let raw: Value = serde_json::from_slice(&bytes).map_err(|_| "载荷必须是单个 JSON 值".to_string())?;
+    let raw: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "载荷必须是单个 JSON 值".to_string())?;
     let outcome = call(
         &home(),
         "custom_hook",
@@ -178,19 +254,45 @@ impl Notifications {
 }
 fn ingest_hook_durably(collector: &mut Collector, payload: &Value) -> Result<Value, String> {
     let accepted = collector.ingest_hook(payload);
-    if !accepted { return Ok(json!(false)); }
-    let sid = payload["session_id"].as_str().or(payload["sessionId"].as_str()).unwrap_or("");
+    if !accepted {
+        return Ok(json!(false));
+    }
+    let sid = payload["session_id"]
+        .as_str()
+        .or(payload["sessionId"].as_str())
+        .unwrap_or("");
     let hidden_codex_child = payload["agent_source"] == "codex"
-        && collector.hub.hidden_codeg_codex_ids.contains(sid.trim_start_matches("thr_"));
+        && collector
+            .hub
+            .hidden_codeg_codex_ids
+            .contains(sid.trim_start_matches("thr_"));
     if payload["agent_source"] == "codex" {
         if !hidden_codex_child {
-            let session = collector.hub.sessions.get(&format!("codex:{sid}")).ok_or("Codex 会话状态缺失")?;
+            let session = collector
+                .hub
+                .sessions
+                .get(&format!("codex:{sid}"))
+                .ok_or("Codex 会话状态缺失")?;
             let live = collector.live.get(sid).ok_or("Codex 轮次状态缺失")?;
-            agent_studio_core::codex_recovery::save(&collector.home, &collector.settings, &collector.integrations, sid, session, live)?;
+            agent_studio_core::codex_recovery::save(
+                &collector.home,
+                &collector.settings,
+                &collector.integrations,
+                sid,
+                session,
+                live,
+            )?;
         }
     }
-    if payload["agent_source"] == "codex" && !hidden_codex_child
-        && matches!(payload["hook_event_name"].as_str().or(payload["hookEventName"].as_str()), Some("Stop" | "Interrupt" | "SessionEnd")) {
+    if payload["agent_source"] == "codex"
+        && !hidden_codex_child
+        && matches!(
+            payload["hook_event_name"]
+                .as_str()
+                .or(payload["hookEventName"].as_str()),
+            Some("Stop" | "Interrupt" | "SessionEnd")
+        )
+    {
         match agent_studio_core::codex_recovery::record_offline_terminal(&collector.home, payload) {
             Ok(true) => Ok(json!(accepted)),
             Ok(false) => Err("结束事件未被持久保存".into()),
@@ -201,9 +303,18 @@ fn ingest_hook_durably(collector: &mut Collector, payload: &Value) -> Result<Val
     }
 }
 fn collector_request_command(command: &str) -> bool {
-    matches!(command, "settings_set" | "settings_check" | "integrations_get" | "integrations_set"
-        | "custom_integrations_get" | "custom_integrations_set" | "custom_preview" | "custom_hook"
-        | "session_monitor_close")
+    matches!(
+        command,
+        "settings_set"
+            | "settings_check"
+            | "integrations_get"
+            | "integrations_set"
+            | "custom_integrations_get"
+            | "custom_integrations_set"
+            | "custom_preview"
+            | "custom_hook"
+            | "session_monitor_close"
+    )
 }
 fn serve() -> Result<(), String> {
     let home = home();
@@ -228,7 +339,7 @@ fn serve() -> Result<(), String> {
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = server.server_addr().to_ip().ok_or("无效监听地址")?.port();
     let token = uuid::Uuid::new_v4().to_string();
-    let codeg_path = format!("/api/codeg-webhook/{}",uuid::Uuid::new_v4());
+    let codeg_path = format!("/api/codeg-webhook/{}", uuid::Uuid::new_v4());
     collector.configure_codeg_webhook(format!("http://127.0.0.1:{port}{codeg_path}"));
     type Job = (
         String,
@@ -236,8 +347,10 @@ fn serve() -> Result<(), String> {
         Option<std::sync::mpsc::Sender<Result<Value, String>>>,
     );
     let (jobs, receiver) = std::sync::mpsc::channel::<Job>();
-    let stream_jobs=jobs.clone();
-    collector.set_codeg_stream_sink(std::sync::Arc::new(move |frame| { let _=stream_jobs.send(("codeg_stream".into(),frame,None)); }));
+    let stream_jobs = jobs.clone();
+    collector.set_codeg_stream_sink(std::sync::Arc::new(move |frame| {
+        let _ = stream_jobs.send(("codeg_stream".into(), frame, None));
+    }));
     let (updates, changes) = std::sync::mpsc::channel::<Value>();
     let initial_settings = collector.settings.clone();
     let codeg_integrated = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
@@ -255,7 +368,9 @@ fn serve() -> Result<(), String> {
             }
             match receiver.recv_timeout(Duration::from_millis(100)) {
                 Ok((command, payload, reply)) => {
-                    if command == "shutdown" { break; }
+                    if command == "shutdown" {
+                        break;
+                    }
                     let result = if command == "codeg_stream" {
                         Ok(json!(collector.ingest_codeg_stream(&payload)))
                     } else if command == "hook" {
@@ -266,7 +381,10 @@ fn serve() -> Result<(), String> {
                         {
                             let result = integrations::set(&mut collector, &payload);
                             // Policy is durable even when remote registration fails.
-                            worker_codeg_integrated.store(collector.integration_automatic("codeg"), std::sync::atomic::Ordering::Release);
+                            worker_codeg_integrated.store(
+                                collector.integration_automatic("codeg"),
+                                std::sync::atomic::Ordering::Release,
+                            );
                             result
                         }
                     } else {
@@ -276,7 +394,8 @@ fn serve() -> Result<(), String> {
                         let _ = install_hooks(&collector);
                         poll_at = Instant::now() - Duration::from_secs(5);
                     }
-                    if command != "codeg_stream" || result.as_ref().is_ok_and(|v|v==&json!(true)) {
+                    if command != "codeg_stream" || result.as_ref().is_ok_and(|v| v == &json!(true))
+                    {
                         let _ = updates.send(collector.hub.snapshot());
                     }
                     if let Some(reply) = reply {
@@ -353,23 +472,39 @@ fn serve() -> Result<(), String> {
         };
         // Codeg cannot supply Authorization headers; a per-runtime random URL
         // is the callback capability. It is never accepted by the RPC route.
-        if request.url() == codeg_path && request.method() == &tiny_http::Method::Post
-            && !request.headers().iter().any(|h|h.field.equiv("Origin")) {
-            if settings["sources"]["codeg"]["enabled"] != true || !codeg_integrated.load(std::sync::atomic::Ordering::Acquire) {
-                let _=request.respond(tiny_http::Response::empty(410));continue;
+        if request.url() == codeg_path
+            && request.method() == &tiny_http::Method::Post
+            && !request.headers().iter().any(|h| h.field.equiv("Origin"))
+        {
+            if settings["sources"]["codeg"]["enabled"] != true
+                || !codeg_integrated.load(std::sync::atomic::Ordering::Acquire)
+            {
+                let _ = request.respond(tiny_http::Response::empty(410));
+                continue;
             }
-            let mut body=Vec::new();
-            let _=request.as_reader().take(65537).read_to_end(&mut body);
-            let status=if body.len()>65536 {413} else {
+            let mut body = Vec::new();
+            let _ = request.as_reader().take(65537).read_to_end(&mut body);
+            let status = if body.len() > 65536 {
+                413
+            } else {
                 match serde_json::from_slice::<Value>(&body) {
-                    Ok(p) if p["source"]=="codeg" && p["connection_id"].is_string()
-                        && agent_studio_core::adapters::CODEG_EVENTS.contains(&text(&p["event"]).as_str()) => {
-                        if jobs.send(("hook".into(),p,None)).is_ok(){204}else{503}
-                    },
-                    _=>400,
+                    Ok(p)
+                        if p["source"] == "codeg"
+                            && p["connection_id"].is_string()
+                            && agent_studio_core::adapters::CODEG_EVENTS
+                                .contains(&text(&p["event"]).as_str()) =>
+                    {
+                        if jobs.send(("hook".into(), p, None)).is_ok() {
+                            204
+                        } else {
+                            503
+                        }
+                    }
+                    _ => 400,
                 }
             };
-            let _=request.respond(tiny_http::Response::empty(status));continue;
+            let _ = request.respond(tiny_http::Response::empty(status));
+            continue;
         }
         let authenticated = request.headers().iter().any(|h| {
             h.field.equiv("Authorization") && h.value.as_str() == format!("Bearer {token}")
@@ -416,6 +551,7 @@ fn serve() -> Result<(), String> {
                             .filter(|a| {
                                 settings["notifications"]["desktop"] == true
                                     && settings["notifications"][text(&a["kind"])] != false
+                                    && !quiet_now(&settings)
                             })
                             .map(|mut a| {
                                 a["sound"] = settings["notifications"]["sound"].clone();
@@ -439,7 +575,8 @@ fn serve() -> Result<(), String> {
                         let (send, receive) = std::sync::mpsc::channel();
                         jobs.send(("hook".into(), p.clone(), Some(send)))
                             .map_err(|_| "采集器已退出")?;
-                        receive.recv_timeout(Duration::from_secs(2))
+                        receive
+                            .recv_timeout(Duration::from_secs(2))
                             .map_err(|_| "结束事件未被采集器确认")?
                     } else {
                         jobs.send(("hook".into(), p.clone(), None))
@@ -473,7 +610,7 @@ fn serve() -> Result<(), String> {
             ),
         );
     }
-    let _=jobs.send(("shutdown".into(),Value::Null,None));
+    let _ = jobs.send(("shutdown".into(), Value::Null, None));
     drop(jobs);
     let _ = worker.join();
     let _ = std::fs::remove_file(endpoint(&home));
@@ -490,7 +627,8 @@ mod recovery_tests {
     }
     #[test]
     fn terminal_rpc_rejects_a_failed_durable_write() {
-        let home = std::env::temp_dir().join(format!("codex-write-failure-{}", uuid::Uuid::new_v4()));
+        let home =
+            std::env::temp_dir().join(format!("codex-write-failure-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
         let mut collector = Collector::new(home.clone()).unwrap();
         let started = now();
@@ -505,15 +643,53 @@ mod recovery_tests {
     }
     #[test]
     fn start_rpc_rejects_a_failed_durable_write() {
-        let home = std::env::temp_dir().join(format!("codex-start-write-failure-{}", uuid::Uuid::new_v4()));
+        let home = std::env::temp_dir().join(format!(
+            "codex-start-write-failure-{}",
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(home.join(".agent-studio/codex-recovery-v1.json")).unwrap();
         let mut collector = Collector::new(home.clone()).unwrap();
         assert!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"tracked","turn_id":"one","hook_event_name":"UserPromptSubmit","timestamp":now()})).is_err());
         std::fs::remove_dir_all(home).unwrap();
     }
     #[test]
+    fn automation_followup_after_monitor_close_is_durable_for_hooks_and_stop() {
+        let home =
+            std::env::temp_dir().join(format!("codex-auto-followup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&home).unwrap();
+        let transcript = home.join("rollout.jsonl");
+        std::fs::write(
+            &transcript,
+            format!(
+                "{}\n",
+                json!({"type":"session_meta","payload":{"id":"auto-rt","thread_source":"automation","originator":"Codex Desktop"}})
+            ),
+        )
+        .unwrap();
+        let mut collector = Collector::new(home.clone()).unwrap();
+        let started = now();
+        assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"auto-rt","turn_id":"turn-1","hook_event_name":"UserPromptSubmit","prompt":"审查一下","transcript_path":transcript,"timestamp":started})).unwrap(), true);
+        assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"auto-rt","turn_id":"turn-1","hook_event_name":"Stop","transcript_path":transcript,"timestamp":started+1_000})).unwrap(), true);
+        let closed = collector
+            .request(
+                "session_monitor_close",
+                &json!({"source":"codex","sessionId":"auto-rt","roundId":"turn-1"}),
+            )
+            .unwrap();
+        assert_eq!(closed["closed"], true);
+
+        assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"auto-rt","turn_id":"turn-2","hook_event_name":"UserPromptSubmit","prompt":"开始修","transcript_path":transcript,"timestamp":started+10_000})).unwrap(), true);
+        assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"auto-rt","turn_id":"turn-2","hook_event_name":"PreToolUse","tool_name":"exec_command","tool_use_id":"c1","transcript_path":transcript,"timestamp":started+11_000})).unwrap(), true);
+        assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"auto-rt","turn_id":"turn-2","hook_event_name":"Stop","transcript_path":transcript,"timestamp":started+20_000})).unwrap(), true);
+        assert_eq!(collector.hub.sessions["codex:auto-rt"]["status"], "done");
+        assert_eq!(collector.hub.sessions["codex:auto-rt"]["roundId"], "turn-2");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn untracked_codex_stop_remains_harmless() {
-        let home = std::env::temp_dir().join(format!("codex-untracked-stop-{}", uuid::Uuid::new_v4()));
+        let home =
+            std::env::temp_dir().join(format!("codex-untracked-stop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
         let mut collector = Collector::new(home.clone()).unwrap();
         assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"unknown","turn_id":"one","hook_event_name":"Stop","timestamp":now()})).unwrap(), false);
@@ -522,14 +698,18 @@ mod recovery_tests {
     }
     #[test]
     fn hidden_codeg_child_stop_does_not_require_recovery_record() {
-        let home = std::env::temp_dir().join(format!("codex-hidden-child-{}", uuid::Uuid::new_v4()));
+        let home =
+            std::env::temp_dir().join(format!("codex-hidden-child-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
         let mut collector = Collector::new(home.clone()).unwrap();
         collector.hub.hide_codeg_child_codex("thr-child");
         let started = now();
         assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"thr-child","turn_id":"one","hook_event_name":"UserPromptSubmit","timestamp":started})).unwrap(), true);
         assert_eq!(ingest_hook_durably(&mut collector, &json!({"agent_source":"codex","session_id":"thr-child","turn_id":"one","hook_event_name":"Stop","timestamp":started+1})).unwrap(), true);
-        assert!(collector.hub.snapshot()["sessions"].as_array().unwrap().is_empty());
+        assert!(collector.hub.snapshot()["sessions"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         assert!(!home.join(".agent-studio/codex-recovery-v1.json").exists());
         std::fs::remove_dir_all(home).unwrap();
     }

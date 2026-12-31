@@ -42,6 +42,9 @@ export class Hub {
     if (ev.folderId != null && ev.folderId !== '') s.folderId = ev.folderId;
     if (ev.agentType) s.agentType = String(ev.agentType);
     if (ev.hostKind) s.hostKind = String(ev.hostKind);
+    for (const key of ['terminalBundleId','terminalApp','itermSessionId','tmuxSocket','tmuxPane','kittyWindowId','kittyListenOn','weztermPane','zellijPaneId','zellijSessionName','cmuxSurfaceId','orcaTerminalHandle','applicationBundle']) {
+      if (typeof ev[key] === 'string' && ev[key]) s[key] = [...ev[key]].slice(0, 500).join('');
+    }
     if (ev.sourceLabel) s.sourceLabel = [...String(ev.sourceLabel)].slice(0, 60).join('');
     if (ev.parentTitle) s.parentTitle = [...String(ev.parentTitle)].slice(0, 80).join('');
     if (ev.subagent != null && ev.subagent !== '') s.subagent = ev.subagent;

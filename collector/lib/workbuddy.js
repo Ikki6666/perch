@@ -13,15 +13,48 @@ function waitText(payload) {
   const message = typeof payload.message === 'string' ? payload.message.trim() : '';
   if (message) return message;
   const title = typeof payload.title === 'string' ? payload.title.trim() : '';
-  return title || '需要你确认';
+  if (title) return title;
+  const tool = String(payload.tool_name || payload.toolName || '').trim();
+  return tool ? `需要你确认使用 ${tool}` : '需要你确认';
 }
 
 function confirmationNotification(payload) {
   const kind = String(payload.notification_type || payload.notificationType || '').toLowerCase();
-  if (kind === 'auth_success') return false;
-  if (kind === 'idle_prompt' || /permission|confirm|approval|credential/.test(kind)) return true;
+  // idle_prompt means the completed turn has been sitting idle for a while.
+  // It is not a blocking request and must never create a waiting item.
+  if (kind === 'auth_success' || kind === 'idle_prompt' || kind === 'agent_completed') return false;
+  if (kind === 'agent_needs_input' || kind === 'elicitation_dialog') return true;
+  if (/permission|confirm|approval|credential/.test(kind)) return true;
   const text = `${payload.message || ''} ${payload.title || ''}`;
   return /[?？]|确认|Allow |Deny |允许|拒绝|credential|凭证/i.test(text);
+}
+function notificationTool(payload) {
+  const message = typeof payload.message === 'string' ? payload.message : '';
+  const prefix = 'needs your permission to use ';
+  const tool = message.startsWith(prefix) ? message.slice(prefix.length).trim() : '';
+  return tool || String(payload.tool_name || payload.toolName || '').trim() || 'notification';
+}
+function releaseNotificationWaits(state, tool) {
+  const released = [];
+  for (const [call, entry] of state.calls) {
+    const pendingTool = String(entry.tool || '');
+    const sameTool = !tool || pendingTool === tool || pendingTool === 'notification';
+    if (entry.notification && !entry.resolved && sameTool) {
+      entry.resolved = true;
+      released.push(call);
+    }
+  }
+  return released;
+}
+function hasPermissionWait(state, tool) {
+  for (const entry of state.calls.values()) {
+    const pendingTool = String(entry.tool || '');
+    if (!entry.permission || entry.resolved) continue;
+    if (entry.notification
+      ? (tool === 'notification' || pendingTool === tool || pendingTool === 'notification')
+      : (tool === 'notification' || pendingTool === tool || !pendingTool)) return true;
+  }
+  return false;
 }
 export const HOOK_SCRIPT_NAME = 'astra-office-workbuddy.py';
 export const HOOK_URL_NAME = 'astra-office-monitor.url';
@@ -54,7 +87,7 @@ export async function resolveWorkBuddySettingsPathsAsync(home = os.homedir(), { 
   const [international, domestic] = workBuddySettingsCandidates(home);
   const files = [];
   if (await exists(international.dir) || await exists(international.settingsPath)) files.push(international.settingsPath);
-  if (await exists(domestic.settingsPath) || await exists(path.join(domestic.dir, 'workbuddy.db'))) files.push(domestic.settingsPath);
+  if (await exists(domestic.settingsPath) || await exists(path.join(domestic.dir, 'app')) || await exists(path.join(domestic.dir, 'logs'))) files.push(domestic.settingsPath);
   return files;
 }
 
@@ -144,9 +177,19 @@ export class WorkBuddyPoller {
   ingestHook(payload) {
     const h = normalizeHook(payload);
     if (!h.sessionId || ![...HOOK_EVENTS, 'Interrupt'].includes(h.event)) return false;
+    // WorkBuddy emits idle_prompt about a minute after completion. It is not
+    // a new round or a blocking request, and must not resurrect a dismissed task.
+    if (h.event === 'Notification' && !confirmationNotification(payload)) return false;
+    const hubId = `workbuddy:${h.sessionId}`;
+    const existing = this.hub.sessions.get(hubId);
+    if (h.event === 'SessionEnd') {
+      if (!existing || ['done', 'error', 'aborted'].includes(existing.status)) return false;
+    }
     const prev = this.live.get(h.sessionId);
     const begins = ['SessionStart', 'UserPromptSubmit'].includes(h.event);
-    const round = h.turnId || (begins ? `turn:${h.ts}` : prev?.roundId || `turn:${h.ts}`);
+    const ending = ['Stop', 'SessionEnd', 'Interrupt'].includes(h.event);
+    if (ending && !existing) return false;
+    const round = h.turnId || (begins ? `turn:${h.ts}` : prev?.roundId || existing?.roundId || `turn:${h.ts}`);
     if (prev && prev.roundId !== round && !begins) return false;
     const state = !prev || prev.roundId !== round
       ? { roundId: round, cwd: h.cwd || prev?.cwd || '', calls: new Map() }
@@ -156,7 +199,7 @@ export class WorkBuddyPoller {
     const agentType = edition === 'international' || edition === 'workbuddy-ai' ? 'workbuddy-ai' : 'workbuddy';
     state.agentType = agentType;
     const emit = ev => this.hub.ingest({ source: 'workbuddy', sessionId: h.sessionId, cwd: state.cwd, agentType, roundId: round, ts: h.ts, ...ev });
-    if (!prev || begins) emit({ type: 'start' });
+    if ((!prev && !ending) || begins) emit({ type: 'start' });
     const sessionTitle = typeof payload.session_title === 'string' ? payload.session_title.trim() : '';
     const isQuestion = /(?:^|__|\.)(request_user_input(?:_async)?|AskUserQuestion|ask_user_question|RequestUserInput)$/.test(h.tool);
     if (h.event === 'UserPromptSubmit') {
@@ -164,17 +207,24 @@ export class WorkBuddyPoller {
       const title = sessionTitle || h.prompt;
       if (title) emit({ type: 'meta', title: title.slice(0, 240) });
     }
-    if (h.event === 'PreToolUse' && h.callId && !state.calls.get(h.callId)?.resolved) {
-      state.calls.set(h.callId, { tool: h.tool, resolved: false, async: h.tool.endsWith('request_user_input_async'), ts: h.ts });
-      if (isQuestion) emit({ type: 'wait', callId: h.callId, tool: h.tool, text: question(h.input), questions: questionDetails(h.input) });
-      else emit({ type: 'step', eventId: h.callId, label: h.tool });
+    if (h.event === 'PreToolUse') {
+      for (const call of releaseNotificationWaits(state, h.tool)) emit({ type: 'resolve', callId: call });
+      if (h.callId && !state.calls.get(h.callId)?.resolved) {
+        state.calls.set(h.callId, { tool: h.tool, resolved: false, async: h.tool.endsWith('request_user_input_async'), ts: h.ts });
+        if (isQuestion) emit({ type: 'wait', callId: h.callId, tool: h.tool, text: question(h.input), questions: questionDetails(h.input) });
+        else emit({ type: 'step', eventId: h.callId, label: h.tool });
+      }
     }
-    if ((h.event === 'PostToolUse' || h.event === 'PostToolUseFailure') && h.callId) {
-      const asyncCall = state.calls.get(h.callId)?.async || h.tool.endsWith('request_user_input_async');
-      state.calls.set(h.callId, { tool: h.tool, resolved: true, async: asyncCall, ts: h.ts });
-      if (!asyncCall) emit({ type: 'resolve', callId: h.callId });
+    if (h.event === 'PostToolUse' || h.event === 'PostToolUseFailure') {
+      for (const call of releaseNotificationWaits(state, h.tool)) emit({ type: 'resolve', callId: call });
+      if (h.callId) {
+        const asyncCall = state.calls.get(h.callId)?.async || h.tool.endsWith('request_user_input_async');
+        state.calls.set(h.callId, { tool: h.tool, resolved: true, async: asyncCall, ts: h.ts });
+        if (!asyncCall) emit({ type: 'resolve', callId: h.callId });
+      }
     }
     if (h.event === 'PermissionRequest') {
+      for (const call of releaseNotificationWaits(state, h.tool)) emit({ type: 'resolve', callId: call });
       const call = h.callId || `perm:${h.ts}`;
       if (!state.calls.get(call)?.resolved) {
         state.calls.set(call, { tool: h.tool || 'permission', resolved: false, permission: true, ts: h.ts });
@@ -182,17 +232,25 @@ export class WorkBuddyPoller {
       }
     }
     if (['Stop', 'SessionEnd', 'Interrupt'].includes(h.event)) {
-      emit({ type: 'end', status: h.event === 'Interrupt' ? 'aborted' : 'done' });
+      const reason = String(payload.stop_reason || payload.stopReason || '').toLowerCase();
+      const status = h.event === 'Interrupt' ? 'aborted'
+        : h.event === 'Stop' && ['error', 'failed', 'max_tokens', 'refusal'].includes(reason) ? 'error'
+        : h.event === 'Stop' && ['interrupted', 'cancelled', 'canceled', 'aborted'].includes(reason) ? 'aborted'
+        : h.event === 'SessionEnd' && ['error', 'failed'].includes(reason) ? 'error'
+        : h.event === 'SessionEnd' ? 'aborted'
+        : 'done';
+      emit({ type: 'end', status });
     }
     if (h.event === 'Notification') {
       if (sessionTitle) emit({ type: 'meta', title: sessionTitle.slice(0, 240) });
-      if (confirmationNotification(payload)) {
+      const tool = notificationTool(payload);
+      if (!hasPermissionWait(state, tool)) {
         const call = h.callId || `notify:${h.ts}`;
         if (!state.calls.get(call)?.resolved) {
-          state.calls.set(call, { tool: 'notification', resolved: false, permission: true, ts: h.ts });
-          emit({ type: 'wait', callId: call, tool: 'notification', text: waitText(payload) });
+          state.calls.set(call, { tool, resolved: false, permission: true, notification: true, ts: h.ts });
+          emit({ type: 'wait', callId: call, tool, text: waitText(payload) });
         }
-      } else emit({ type: 'activity' });
+      }
     }
     while (state.calls.size > 256) {
       const oldest = [...state.calls].filter(([, c]) => c.resolved).sort((a, b) => a[1].ts - b[1].ts)[0];
@@ -213,7 +271,7 @@ export class WorkBuddyPoller {
       this.hub.health('workbuddy', 'exited', 'WorkBuddy 已退出，未完成的任务已标记中止');
       return;
     }
-    this.hub.health('workbuddy', 'ok', this.hookCount ? '已连接 WorkBuddy Hook（不读取会话文件）' : '等待新的 WorkBuddy Hook；不恢复历史会话');
+    this.hub.health('workbuddy', 'ok', this.hookCount ? '已连接 WorkBuddy 原生 Hooks' : '等待新的 WorkBuddy Hook；不恢复历史会话');
   }
 
   async install(monitorUrl = this.monitorUrl) {

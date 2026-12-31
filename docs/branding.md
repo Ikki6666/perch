@@ -1,16 +1,16 @@
-# Agent Companion artwork
+# Perch · 栖伴 artwork
 
-The approved artwork is the first **conversation-tail cat**: jade-green body,
-dark forest-green belly, dark eyes and smile, warm yellow background. The mint
-belly experiment is not used. The tail encloses speech-bubble negative space.
+The approved artwork is a **cream songbird perched on a rounded golden bar**.
+Its four tail feathers carry the Codex periwinkle, WorkBuddy mint, DSH violet
+and warm yellow Agent themes. A side-profile beak, crest and eye keep the bird
+recognizable from Finder and the Dock down to the 18 pt menu bar.
 
 ## Sources and regeneration
 
-Committed sources live in `assets/branding/`, outside the ignored exploration
-directory. `app-source.png` is the approved artwork copied unchanged.
-`transparent-source.png` and `tray-template-source.png` are dedicated generated
-derivatives with a complete body and transparent background. Their generation
-prompts are recorded alongside them. Generation is not part of normal builds.
+Committed sources live in `assets/branding/`. `perch-icon.svg`,
+`perch-mark.svg` and `perch-tray-template.svg` are the editable vector
+originals. Their 1024 px raster derivatives are `app-source.png`,
+`transparent-source.png` and `tray-template-source.png`.
 
 With `npm ci`, Python 3 and Pillow installed:
 
@@ -41,7 +41,7 @@ Mobile outputs are discarded because this is a desktop app.
 Like `wb-switch-rust`, the native tray uses embedded raw RGBA, avoiding a runtime
 PNG decoding dependency. The Rust array lengths enforce pixel dimensions at
 compile time. macOS sets `icon_as_template(true)`, so the system controls tint in
-light/dark/highlighted menu bars; it must not use the yellow app tile as a
+light/dark/highlighted menu bars; it must not use the colored app tile as a
 template. Other platforms use the color asset. Black/white variants are exported
 but this app does not add WB Switch's Windows theme detection or watcher.
 

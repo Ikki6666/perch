@@ -1,4 +1,5 @@
 import { isDesktop, desktopCommand } from '../desktop/host.js';
+import type { SessionFocusTarget } from '../types/commands.js';
 
 /** The link helpers only read these fields, so partial sessions stay valid inputs. */
 export interface LinkableSession {
@@ -8,6 +9,21 @@ export interface LinkableSession {
   cwd?: string;
   /** `"vscode"` for the CodeBuddy VS Code plugin; absent or anything else is the IDE. */
   hostKind?: string;
+  terminalBundleId?: string;
+  terminalApp?: string;
+  terminalFocusUrl?: string;
+  terminalTty?: string;
+  itermSessionId?: string;
+  tmuxSocket?: string;
+  tmuxPane?: string;
+  kittyWindowId?: string;
+  kittyListenOn?: string;
+  weztermPane?: string;
+  zellijPaneId?: string;
+  zellijSessionName?: string;
+  cmuxSurfaceId?: string;
+  orcaTerminalHandle?: string;
+  applicationBundle?: string;
   /** Display name an imported custom source carries on every event. */
   sourceLabel?: string;
   /** Set on a Codeg session delegated by another one; drives the 子任务 badge. */
@@ -28,14 +44,17 @@ export interface SessionBadge {
 
 export const SESSION_WINDOW = {x:14,y:18,width:484,height:232};
 export const SESSION_BUTTON = {x:385,y:250,width:110,height:25,radius:6};
-export const SESSION_SOURCES = ['codex','workbuddy','codebuddy-ide','codeg'];
-export const AGENT_ICON_IDS = ['codex','workbuddy','codebuddy-ide','codeg','grok','codebuddy-vscode'];
+export const SESSION_SOURCES = ['codex','workbuddy','dsh','pi','opencode','claude-code','codebuddy-ide','codeg'];
+export const AGENT_ICON_IDS = ['codex','workbuddy','dsh','pi','opencode','claude-code','codebuddy-ide','codeg','grok','codebuddy-vscode'];
 const NESTED_AGENTS: Record<string, string> = {
   code_buddy:'codebuddy-ide', codebuddy:'codebuddy-ide', codebuddy_code:'codebuddy-ide',
   claude_code:'claude', claude_acp:'claude', claude:'claude',
   grok:'grok', grok_build:'grok',
   codex:'codex', codex_acp:'codex',
   workbuddy:'workbuddy',
+  dsh:'dsh',
+  pi:'pi',
+  opencode:'opencode',
 };
 export function sourceLabel(source?: string, agentType?: string) {
   if (source==='workbuddy') return agentType==='workbuddy-ai' || agentType==='international' ? 'WorkBuddy 国际版' : 'WorkBuddy';
@@ -45,7 +64,7 @@ export function sourceLabel(source?: string, agentType?: string) {
     if (type==='codebuddy' || type==='international') return 'CodeBuddy 国际版';
     return 'CodeBuddy';
   }
-  return source==='codex'?'Codex':source==='codeg'?'Codeg':source==='grok'?'Grok':source==='claude'?'Claude':'未绑定';
+  return source==='codex'?'Codex':source==='dsh'?'DeepSeek Harness':source==='pi'?'Pi':source==='opencode'?'OpenCode':source==='claude-code'?'Claude Code':source==='codeg'?'Codeg':source==='grok'?'Grok':source==='claude'?'Claude':'未绑定';
 }
 /**
  * An imported custom source (`custom:<id>`) has no built-in name or icon: the
@@ -149,10 +168,113 @@ export function agentSessionLink(session?: LinkableSession | null): string | nul
     return codeBuddyFolderLink(session.cwd, session) || `/api/open-session?source=codebuddy-ide&edition=${edition}`;
   }
   if(session?.source==='codeg')return codegAppLink(session);
+  // DSH 0.3.0-rc.3 only exposes an application activation link. A
+  // session-scoped link is deliberately not invented; the optional DSH
+  // plugin can add that capability in a later adapter revision.
+  if(session?.source==='dsh')return 'dsh://open';
   if(typeof session?.sessionId !== 'string' || !session.sessionId.trim())return null;
   const id=encodeURIComponent(session.sessionId);
   if(session.source==='codex')return `codex://threads/${id}`;
   if(session.source==='workbuddy')return `${isWorkBuddyInternational(session)?'workbuddy-ai':'workbuddy'}://chat/${id}`;
+  return null;
+}
+
+export function canResumeCliSession(session?: LinkableSession | null) {
+  return (session?.source === 'pi' || session?.source === 'opencode' || session?.source === 'claude-code')
+    && typeof session.sessionId === 'string' && Boolean(session.sessionId.trim())
+    && typeof session.cwd === 'string' && Boolean(session.cwd.trim());
+}
+
+export function hasSessionNavigation(session?: LinkableSession | null) {
+  return Boolean(agentSessionLink(session)) || canResumeCliSession(session);
+}
+
+export async function resumeCliSession(session?: LinkableSession | null) {
+  if (!canResumeCliSession(session)) throw Error('没有可恢复的 CLI 会话');
+  if (!isDesktop()) throw Error('恢复 CLI 会话仅在桌面应用中可用');
+  const source = session!.source as 'pi' | 'opencode' | 'claude-code';
+  await desktopCommand('resume_cli_session', {
+    source,
+    sessionId: session!.sessionId!.trim(),
+    cwd: session!.cwd!.trim(),
+  });
+}
+
+const TERMINAL_BUNDLES: Record<string, string> = {
+  'iTerm2': 'com.googlecode.iterm2',
+  'Terminal': 'com.apple.Terminal',
+  'Warp': 'dev.warp.Warp-Stable',
+  'WezTerm': 'com.github.wez.wezterm',
+  'Ghostty': 'com.mitchellh.ghostty',
+  'kitty': 'net.kovidgoyal.kitty',
+  'Visual Studio Code': 'com.microsoft.VSCode',
+  'Zed': 'dev.zed.Zed',
+  'Alacritty': 'org.alacritty',
+  'Hyper': 'com.vercel.hyper',
+};
+
+const CLI_RESUME_SOURCES = ['pi', 'opencode', 'claude-code'];
+
+/**
+ * A focused terminal needs at least one concrete identifier. `hostKind` alone
+ * is not evidence: the CLI adapters default it to `terminal` even when the
+ * originating terminal could not be observed.
+ */
+function hasTerminalIdentity(session: LinkableSession) {
+  return Boolean(
+    session.terminalBundleId
+    || session.terminalApp
+    || session.terminalFocusUrl
+    || session.terminalTty
+    || session.itermSessionId
+    || session.tmuxPane
+    || session.kittyWindowId
+    || session.weztermPane
+    || session.zellijPaneId
+    || session.cmuxSurfaceId
+    || session.orcaTerminalHandle,
+  );
+}
+
+/**
+ * Native focus is only chosen from explicit host evidence. Legacy sessions
+ * with no `hostKind` retain the old desktop deep-link behavior.
+ */
+export function sessionFocusTarget(session?: LinkableSession | null): SessionFocusTarget | null {
+  if (!session || session.source === 'codebuddy-ide') return null;
+  // Pi, OpenCode and Claude Code transcripts do not store the terminal that
+  // owns them. The adapters can only add an identity after probing the live
+  // CLI process; without it, clicking resumes the session in a new terminal.
+  const cliSession = CLI_RESUME_SOURCES.includes(String(session.source));
+  if (cliSession && !hasTerminalIdentity(session)) return null;
+  const kind = session.hostKind;
+  if (kind === 'terminal' || (cliSession && hasTerminalIdentity(session))) {
+    const bundleId = session.terminalBundleId
+      || (session.terminalApp ? TERMINAL_BUNDLES[session.terminalApp] : undefined);
+    return {
+      kind: 'terminal',
+      bundleId,
+      itermSessionId: session.itermSessionId,
+      tmuxSocket: session.tmuxSocket,
+      tmuxPane: session.tmuxPane,
+      kittyWindowId: session.kittyWindowId,
+      kittyListenOn: session.kittyListenOn,
+      weztermPane: session.weztermPane,
+      orcaTerminalHandle: session.orcaTerminalHandle,
+      ...(session.terminalFocusUrl ? {terminalFocusUrl: session.terminalFocusUrl} : {}),
+      ...(session.terminalTty ? {terminalTty: session.terminalTty} : {}),
+    };
+  }
+  if (kind === 't3') {
+    return {kind: 'app', bundleId: session.applicationBundle || 'com.t3tools.t3code'};
+  }
+  if (kind === 'orca') {
+    return {
+      kind: 'app',
+      bundleId: session.applicationBundle || 'com.stablyai.orca',
+      orcaTerminalHandle: session.orcaTerminalHandle,
+    };
+  }
   return null;
 }
 
@@ -170,6 +292,37 @@ export function openSessionLink(url?: string | null, fetchImpl: typeof fetch | u
     return;
   }
   if(typeof window.location!=='undefined')window.location.href=url;
+}
+
+export type SessionOpenRoute = 'terminal' | 'resumed' | 'app' | 'link';
+
+/**
+ * Opens a task in the application that actually owns it. A probed terminal
+ * identity wins over the resume fallback; only when the original terminal is
+ * unknown does a CLI session open in a fresh Terminal window.
+ */
+export async function openSessionForHost(session?: LinkableSession | null): Promise<SessionOpenRoute> {
+  const target = sessionFocusTarget(session);
+  if (target) {
+    if (!isDesktop()) throw Error('返回原终端仅在桌面应用中可用');
+    try {
+      await desktopCommand('focus_session_host', {target});
+      return target.kind === 'terminal' ? 'terminal' : 'app';
+    } catch (error) {
+      if (!canResumeCliSession(session)) throw error;
+    }
+  }
+  if (canResumeCliSession(session)) {
+    await resumeCliSession(session);
+    return 'resumed';
+  }
+  if (['terminal', 't3', 'orca'].includes(String(session?.hostKind))) {
+    throw Error('无法定位原终端，请从对应客户端重新打开该会话');
+  }
+  const url = agentSessionLink(session);
+  if (!url) throw Error('没有可用的会话跳转链接');
+  await openSessionLink(url);
+  return 'link';
 }
 
 export function workBuddySessionLink(session?: LinkableSession | null): string | null {

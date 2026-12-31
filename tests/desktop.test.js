@@ -240,6 +240,7 @@ test('desktop helper owns hooks, pushes changed state, notifies without a UI, an
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const settings = defaultSettings(); for (const id of Object.keys(settings.sources)) settings.sources[id].enabled = id === 'codex'; settings.notifications.desktop = true;
   await fs.mkdir(path.join(home, '.agent-studio')); await fs.writeFile(path.join(home, '.agent-studio/settings.json'), JSON.stringify(settings));
+  await fs.writeFile(path.join(home, '.agent-studio/integrations.json'), JSON.stringify({ codex: true }));
   const child = spawn(process.execPath, ['collector/desktop.js'], { env: { ...process.env, AGENT_STUDIO_HOME: home, NODE_NO_WARNINGS: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => { if (child.exitCode === null) child.kill(); });
   const messages = [], lines = readline.createInterface({ input: child.stdout }); lines.on('line', text => { messages.push(JSON.parse(text)); });

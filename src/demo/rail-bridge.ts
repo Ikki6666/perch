@@ -33,9 +33,15 @@ function memoryStorage(): PortraitStorage {
  */
 const DEMO_PREFERENCES: RailPreferencesState = {
   avatarStyle: 'animal',
+  avatarSlot: 0,
   visibleCount: 2,
   animation: true,
   size: 'standard',
+  quickAgents: ['codex', 'workbuddy', 'dsh'],
+  trayIcon: 'bird',
+  trayShowRunning: true,
+  trayShowDone: true,
+  windowOpacity: 100,
   autostart: false,
   autostartSupported: false,
   autostartManaged: true,

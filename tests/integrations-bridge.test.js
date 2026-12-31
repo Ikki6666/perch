@@ -28,6 +28,16 @@ test('malformed integration status is rejected before rendering', async t => {
   await assert.rejects(requestIntegrations(),/接入状态响应无效/);
 });
 
+test('DSH read-only local status is a valid integration response', async t => {
+  const value = {sources:[{
+    source:'dsh', kind:'local', status:'installed', message:'只读监听', locations:['/tmp/.dsh'],
+    automatic:false, lastEventAt:null,
+  }]};
+  globalThis.window = {parent:{__AGENT_STUDIO_EMBED_HOST__:{desktop:true,invoke:async () => value}}};
+  t.after(() => { delete globalThis.window; });
+  assert.deepEqual(await requestIntegrations(), value);
+});
+
 test('open folder uses the native command with its exact source and path', async t => {
   const calls = [];
   globalThis.window = {parent:{__AGENT_STUDIO_EMBED_HOST__:{desktop:true,invoke:async (command,args) => {

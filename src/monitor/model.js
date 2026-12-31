@@ -41,7 +41,9 @@ export function assignSessions(previous, sessions, now = Date.now(), count = 8, 
   const slots = Array.from({length:count},(_,i)=>previous[i] || null);
   /** @type {(i: number) => Session | undefined} */
   const rowAt = i => { const id = slots[i]; return id ? byId.get(id) : undefined; };
-  const candidates = sessions.filter(s=>ACTIVE.has(s.status)&&(options.autoDiscover!==false||previous.includes(s.id))).sort((a,b)=>Number(b.status==='wait')-Number(a.status==='wait')||b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));
+ /** @param {Session} s */
+ const order = s => s.startedAt || s.updatedAt;
+ const candidates = sessions.filter(s=>ACTIVE.has(s.status)&&(options.autoDiscover!==false||previous.includes(s.id))).sort((a,b)=>Number(b.status==='wait')-Number(a.status==='wait')||order(b)-order(a)||a.id.localeCompare(b.id));
   for(let i=0;i<count;i++) {
     const current=rowAt(i);
     if(!current||!allowed(current,i))slots[i]=null;

@@ -6,9 +6,14 @@ fn main() {
         "rail_settings_get",
         "rail_settings_set",
         "rail_reset_position",
+        "start_window_drag",
+        "discover_agents",
         "close_settings",
         "open_view",
         "open_session_url",
+        "open_agent_app",
+        "resume_cli_session",
+        "focus_session_host",
         "open_integration_folder",
     ])
     .build();

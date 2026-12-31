@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Agent Companion",
-  "version": "0.2.2",
-  "identifier": "com.agentcompanion.desktop",
+  "productName": "Perch",
+  "version": "0.1.0",
+  "identifier": "com.agenthub.desktop",
   "build": {
     "beforeDevCommand": "npm run desktop:web",
     "additionalWatchFolders": [
@@ -21,9 +21,7 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": [
-        "https://github.com/changexbc/agent-companion/releases/latest/download/latest.json"
-      ],
+      "endpoints": [],
       "pubkey": ""
     }
   },
@@ -41,6 +39,12 @@
     "externalBin": [
       "binaries/agent-studio-runtime"
     ],
+    "resources": {
+      "../dsh-plugin/package.json": "dsh-plugin/package.json",
+      "../dsh-plugin/index.js": "dsh-plugin/index.js",
+      "../dsh-plugin/cordis.patch.yml": "dsh-plugin/cordis.patch.yml",
+      "../dsh-plugin/README.md": "dsh-plugin/README.md"
+    },
     "macOS": {
       "minimumSystemVersion": "12.0"
     }

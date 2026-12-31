@@ -34,6 +34,14 @@ test('WorkBuddy hook lifecycle maps ask, tools, notification and stop without fi
     hook('Notification');
     assert.equal(hub.sessions.get('workbuddy:x').status, 'running');
     assert.equal(hub.sessions.get('workbuddy:x').pending.length, 0);
+    hook('Notification', { notification_type: 'idle_prompt', message: 'CodeBuddy is waiting for your input' });
+    assert.equal(hub.sessions.get('workbuddy:x').status, 'running');
+    assert.equal(hub.sessions.get('workbuddy:x').pending.length, 0);
+    hook('Notification', { notification_type: 'permission_prompt', message: 'Allow this tool?' });
+    assert.equal(hub.sessions.get('workbuddy:x').status, 'wait');
+    assert.equal(hub.sessions.get('workbuddy:x').pending[0].tool, 'notification');
+    hook('UserPromptSubmit', { prompt: 'continue' });
+    assert.equal(hub.sessions.get('workbuddy:x').status, 'running');
     hook('PermissionRequest', { tool_name: 'Read', tool_use_id: 'cred', message: 'Allow the model to access sensitive credentials?' });
     assert.equal(hub.sessions.get('workbuddy:x').status, 'wait');
     assert.equal(hub.sessions.get('workbuddy:x').pending[0].text, 'Allow the model to access sensitive credentials?');
@@ -47,6 +55,66 @@ test('WorkBuddy hook lifecycle maps ask, tools, notification and stop without fi
   const restarted = new WorkBuddyPoller(new Hub(), { home });
   await restarted.poll();
   assert.equal(restarted.hub.sessions.size, 0);
+  const late = new WorkBuddyPoller(new Hub(), { home });
+  assert.equal(late.ingestHook({
+    session_id: 'late-idle',
+    cwd: '/Users/test/WorkBuddy/2026-12-29-14-08-35',
+    timestamp: Date.now(),
+    hook_event_name: 'Notification',
+    notification_type: 'idle_prompt',
+    message: 'CodeBuddy is waiting for your input',
+  }), false);
+  assert.equal(late.hub.sessions.size, 0);
+  const permissionHub = new Hub();
+  const permissionPoller = new WorkBuddyPoller(permissionHub, { home });
+  const permissionHook = (event, extra = {}) => permissionPoller.ingestHook({
+    session_id: 'duplicate-permission', cwd: '/p', timestamp: Date.now(),
+    hook_event_name: event, ...extra,
+  });
+  permissionHook('UserPromptSubmit', { prompt: 'check permission' });
+  permissionHook('PreToolUse', { tool_name: 'Read', tool_use_id: 'tool-1' });
+  permissionHook('PermissionRequest', { tool_name: 'Read', tool_use_id: 'tool-1' });
+  assert.equal(permissionHub.sessions.get('workbuddy:duplicate-permission').pending[0].text, '需要你确认使用 Read');
+  permissionHook('Notification', { notification_type: 'permission_prompt', message: 'needs your permission to use Read' });
+  assert.equal(permissionHub.sessions.get('workbuddy:duplicate-permission').pending.length, 1);
+  assert.equal(permissionHub.sessions.get('workbuddy:duplicate-permission').pending[0].id, 'tool-1');
+  permissionHook('PostToolUse', { tool_name: 'Read', tool_use_id: 'tool-1' });
+  assert.equal(permissionHub.sessions.get('workbuddy:duplicate-permission').status, 'running');
+  assert.equal(permissionHub.sessions.get('workbuddy:duplicate-permission').pending.length, 0);
+  const notifyFirst = new WorkBuddyPoller(new Hub(), { home });
+  const notifyHook = (event, extra = {}) => notifyFirst.ingestHook({
+    session_id: 'notify-first', cwd: '/p', timestamp: Date.now(),
+    hook_event_name: event, ...extra,
+  });
+  notifyHook('UserPromptSubmit', { prompt: 'notification first' });
+  notifyHook('Notification', { notification_type: 'permission_prompt', message: 'needs your permission to use Read' });
+  notifyHook('PermissionRequest', { tool_name: 'Read', tool_use_id: 'tool-2' });
+  assert.equal(notifyFirst.hub.sessions.get('workbuddy:notify-first').pending.length, 1);
+  assert.equal(notifyFirst.hub.sessions.get('workbuddy:notify-first').pending[0].id, 'tool-2');
+  permissionHook('UserPromptSubmit', { prompt: 'will fail' });
+  permissionHook('Stop', { stop_reason: 'failed' });
+  const failed = permissionHub.sessions.get('workbuddy:duplicate-permission');
+  assert.equal(failed.status, 'error');
+  assert.equal(permissionHook('SessionEnd', { reason: 'exit' }), false);
+  assert.equal(failed.status, 'error');
+  notifyHook('UserPromptSubmit', { prompt: 'will cancel' });
+  notifyHook('Stop', { stop_reason: 'interrupted' });
+  assert.equal(notifyFirst.hub.sessions.get('workbuddy:notify-first').status, 'aborted');
+  notifyHook('Notification', { notification_type: 'agent_completed', message: 'done' });
+  assert.equal(notifyFirst.hub.sessions.get('workbuddy:notify-first').status, 'aborted');
+  const closePoller = new WorkBuddyPoller(new Hub(), { home });
+  const closeHook = (event, extra = {}) => closePoller.ingestHook({
+    session_id: 'will-close', cwd: '/p', timestamp: Date.now(), hook_event_name: event, ...extra,
+  });
+  closeHook('UserPromptSubmit', { prompt: 'will close' });
+  closeHook('SessionEnd', { reason: 'clear' });
+  assert.equal(closePoller.hub.sessions.get('workbuddy:will-close').status, 'aborted');
+  const latePoller = new WorkBuddyPoller(new Hub(), { home });
+  assert.equal(latePoller.ingestHook({
+    session_id: 'late-stop', cwd: '/p', timestamp: Date.now(),
+    hook_event_name: 'Stop', stop_reason: 'completed',
+  }), false);
+  assert.equal(latePoller.hub.sessions.size, 0);
 });
 
 test('WorkBuddy hook merge keeps foreign settings, skips PermissionRequest, and yields to native runtime', () => {

@@ -47,6 +47,7 @@ name = "agent-studio-runtime"
 version = "0.1.0"
 dependencies = [
  "agent-studio-core",
+ "chrono",
  "fs2",
  "serde_json",
  "tiny_http",
@@ -4066,6 +4067,7 @@ version = "0.1.0"
 dependencies = [
  "agent-studio-runtime",
  "block2",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

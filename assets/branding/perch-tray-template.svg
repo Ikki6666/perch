@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <mask id="birdCutout">
+      <rect width="1024" height="1024" fill="#000000"/>
+      <g fill="#ffffff">
+        <g transform="translate(384 594) rotate(-52)">
+          <path d="M0 0C42-52 63-128 52-205 45-250 23-276 0-282-23-276-45-250-52-205-63-128-42-52 0 0Z"/>
+        </g>
+        <g transform="translate(384 594) rotate(-82)">
+          <path d="M0 0C42-52 63-128 52-205 45-250 23-276 0-282-23-276-45-250-52-205-63-128-42-52 0 0Z"/>
+        </g>
+        <g transform="translate(384 594) rotate(-112)">
+          <path d="M0 0C42-52 63-128 52-205 45-250 23-276 0-282-23-276-45-250-52-205-63-128-42-52 0 0Z"/>
+        </g>
+        <g transform="translate(384 594) rotate(-142)">
+          <path d="M0 0C42-52 63-128 52-205 45-250 23-276 0-282-23-276-45-250-52-205-63-128-42-52 0 0Z"/>
+        </g>
+        <rect x="252" y="744" width="520" height="46" rx="23"/>
+        <rect x="476" y="676" width="18" height="82" rx="9"/>
+        <rect x="570" y="676" width="18" height="82" rx="9"/>
+        <rect x="443" y="748" width="84" height="20" rx="10"/>
+        <rect x="537" y="748" width="86" height="20" rx="10"/>
+        <g transform="translate(506 270) rotate(10) scale(.5)">
+          <path d="M0 0C42-52 63-128 52-205 45-250 23-276 0-282-23-276-45-250-52-205-63-128-42-52 0 0Z"/>
+        </g>
+        <g transform="translate(475 274) rotate(-18) scale(.42)">
+          <path d="M0 0C42-52 63-128 52-205 45-250 23-276 0-282-23-276-45-250-52-205-63-128-42-52 0 0Z"/>
+        </g>
+        <path d="M532 220C684 220 770 336 744 500 722 638 650 718 522 718 396 718 314 642 310 520 304 392 382 220 532 220Z"/>
+        <path d="M725 453C771 455 815 476 846 502 812 527 768 547 722 538Z"/>
+      </g>
+      <ellipse cx="630" cy="416" rx="36" ry="48" fill="#000000"/>
+      <path d="M408 588C452 612 512 628 580 624" fill="none" stroke="#000000" stroke-width="22" stroke-linecap="round"/>
+    </mask>
+  </defs>
+
+  <g fill="#000000" mask="url(#birdCutout)">
+    <rect width="1024" height="1024"/>
+  </g>
+</svg>

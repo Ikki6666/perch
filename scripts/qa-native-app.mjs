@@ -15,7 +15,7 @@ settings.notifications.desktop=false;
 await fs.mkdir(path.join(home,'.agent-studio'),{recursive:true});
 await fs.mkdir(path.join(home,'.codex'));
 await fs.writeFile(path.join(home,'.agent-studio/settings.json'),JSON.stringify(settings));
-const binary=path.join(root,'src-tauri/target/release/bundle/macos/Agent Companion.app/Contents/MacOS/agent-companion');
+const binary=path.join(root,'src-tauri/target/release/bundle/macos/Perch.app/Contents/MacOS/agent-companion');
 const app=spawn(binary,[],{env:{...process.env,AGENT_STUDIO_HOME:home,AGENT_COMPANION_QA:out},stdio:['ignore','pipe','pipe']});
 let stderr='';app.stderr.on('data',v=>stderr+=v);app.stdout.resume();
 let endpoint;

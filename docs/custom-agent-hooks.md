@@ -1,6 +1,6 @@
 # 自定义 Agent Hooks 接入
 
-内置来源只有 Codex、WorkBuddy、CodeBuddy、Codeg 四家。其他 Agent 通过一份声明式 JSON 模板接入，再在目标工具里配置一条本机命令，把它的原始事件送到 Agent Companion。
+内置来源只有 Codex、WorkBuddy、CodeBuddy、Codeg 四家。其他 Agent 通过一份声明式 JSON 模板接入，再在目标工具里配置一条本机命令，把它的原始事件送到 Perch。
 
 - 模板是数据：应用不执行模板里的任何内容，也不会自动安装、卸载或修改第三方工具的配置。
 - 首版只支持本机命令提交（`transport: "hook"`），不新增公开网络接收端点。
@@ -10,7 +10,7 @@
 
 ## 先决条件
 
-- Agent Companion 桌面应用正在运行（它提供本机 IPC 接收服务）。
+- Perch 桌面应用正在运行（它提供本机 IPC 接收服务）。
 - 目标工具支持在事件发生时执行一条本机命令，并能把事件 JSON 写到命令的标准输入。
 - 你能编辑目标工具自己的 Hook / 命令配置。
 

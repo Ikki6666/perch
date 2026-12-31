@@ -13,6 +13,7 @@ import type {
 } from '../types/commands.js';
 import type { IntegrationAction } from '../types/integrations.js';
 import type { RailPreferencesState, Settings } from '../types/settings.js';
+import type { QuickAgentId } from '../types/settings.js';
 import type { ConnectionState, Snapshot } from '../types/snapshot.js';
 
 type Unlisten = () => void;
@@ -195,6 +196,17 @@ export async function openDesktopView(view: DesktopView) {
   if (!['rail', 'settings'].includes(view)) throw new Error('未知视图');
   if (isDesktop()) return desktopCommand('open_view', { view });
   window.open(new URL(view === 'rail' ? 'desktop.html' : 'desktop-settings.html', window.location.href), '_blank', 'noopener,noreferrer');
+}
+
+export async function openAgentApp(source: QuickAgentId) {
+  if (!isDesktop()) throw new Error('此操作仅在桌面应用中可用');
+  await desktopCommand('open_agent_app', { source });
+}
+
+/** Starts the native move loop. Call from a pointer-down or drag gesture. */
+export async function startWindowDrag() {
+  if (!isDesktop()) return;
+  await desktopCommand('start_window_drag');
 }
 
 // Event-driven native hover, including while another app owns keyboard focus.

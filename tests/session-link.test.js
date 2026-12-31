@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workBuddySessionLink,screenSessionLink,agentSessionLink,codeBuddyFolderLink,codegAppLink,openSessionLink,nestedAgentId,sessionBadge,isCodeBuddyVSCodeHost,hasOpenableFolder} from '../src/monitor/session-link.js';
+import {workBuddySessionLink,screenSessionLink,agentSessionLink,codeBuddyFolderLink,codegAppLink,openSessionLink,nestedAgentId,sessionBadge,isCodeBuddyVSCodeHost,hasOpenableFolder,sessionFocusTarget,canResumeCliSession,hasSessionNavigation,openSessionForHost} from '../src/monitor/session-link.js';
 import {sessionHeadline} from '../src/monitor/model.js';
 test('session cards prefer the conversation title over a bare status',()=>{
   assert.equal(sessionHeadline({title:'添加下班驾车离场动画'},'running'),'添加下班驾车离场动画');
@@ -120,4 +120,117 @@ test('a missing or unknown hostKind behaves exactly like a CodeBuddy IDE session
   assert.equal(agentSessionLink({...s,agentType:'codebuddycn'}),'codebuddycn://file/work/app');
  }
  assert.equal(agentSessionLink({source:'codebuddy-ide',hostKind:'codebuddy-ide'}),'/api/open-session?source=codebuddy-ide&edition=international');
+});
+
+test('only explicit terminal and third-party host evidence bypasses the desktop deep link',()=>{
+  assert.equal(sessionFocusTarget({source:'codex',sessionId:'one'}),null);
+  assert.equal(sessionFocusTarget({source:'codex',hostKind:'desktop',sessionId:'one'}),null);
+  assert.deepEqual(
+    sessionFocusTarget({
+      source:'codex',
+      hostKind:'terminal',
+      terminalApp:'iTerm2',
+      itermSessionId:'ABC-123',
+      tmuxPane:'%7',
+    }),
+    {
+      kind:'terminal',
+      bundleId:'com.googlecode.iterm2',
+      itermSessionId:'ABC-123',
+      tmuxSocket:undefined,
+      tmuxPane:'%7',
+      kittyWindowId:undefined,
+      kittyListenOn:undefined,
+      weztermPane:undefined,
+      orcaTerminalHandle:undefined,
+    },
+  );
+  assert.deepEqual(
+    sessionFocusTarget({source:'codex',hostKind:'terminal',terminalBundleId:'dev.warp.Warp-Stable'}),
+    {
+      kind:'terminal',
+      bundleId:'dev.warp.Warp-Stable',
+      itermSessionId:undefined,
+      tmuxSocket:undefined,
+      tmuxPane:undefined,
+      kittyWindowId:undefined,
+      kittyListenOn:undefined,
+      weztermPane:undefined,
+      orcaTerminalHandle:undefined,
+    },
+  );
+  assert.deepEqual(sessionFocusTarget({source:'codex',hostKind:'t3'}),{kind:'app',bundleId:'com.t3tools.t3code'});
+  assert.deepEqual(
+    sessionFocusTarget({source:'codex',hostKind:'orca',applicationBundle:'com.stablyai.orca',orcaTerminalHandle:'term-4'}),
+    {kind:'app',bundleId:'com.stablyai.orca',orcaTerminalHandle:'term-4'},
+  );
+  assert.equal(sessionFocusTarget({source:'codex',sessionId:'thread',hostKind:'terminal'})?.kind,'terminal');
+  assert.equal(sessionFocusTarget({source:'codebuddy-ide',hostKind:'terminal',terminalBundleId:'com.apple.Terminal'}),null);
+});
+
+test('Pi and OpenCode expose session identity for CLI resume, never a desktop deep link',()=>{
+ for(const source of ['pi','opencode']){
+  const session={source,sessionId:'session-123',cwd:'/Users/test/project',hostKind:'terminal'};
+  assert.deepEqual(sessionBadge({source}),{host:source,id:source,label:source==='pi'?'Pi':'OpenCode'});
+  assert.equal(agentSessionLink(session),null);
+  assert.equal(canResumeCliSession(session),true);
+  assert.equal(hasSessionNavigation(session),true);
+  assert.equal(sessionFocusTarget(session),null);
+  assert.equal(canResumeCliSession({...session,cwd:''}),false);
+  assert.equal(hasSessionNavigation({...session,sessionId:''}),false);
+ }
+});
+
+test('Claude Code is labelled and icon-mapped as its own source',()=>{
+ assert.deepEqual(sessionBadge({source:'claude-code'}),{host:'claude-code',id:'claude-code',label:'Claude Code'});
+ const session={source:'claude-code',sessionId:'session-1',cwd:'/work',hostKind:'terminal'};
+ assert.equal(agentSessionLink(session),null);
+ assert.equal(sessionFocusTarget(session),null);
+ assert.equal(canResumeCliSession(session),true);
+ assert.equal(hasSessionNavigation(session),true);
+});
+
+test('a probed terminal wins over the CLI resume fallback', async t => {
+ const calls=[];
+ globalThis.window={parent:{__AGENT_STUDIO_EMBED_HOST__:{
+  desktop:true,
+  invoke:async (command,args)=>{calls.push({command,args});return null;},
+  listen:async ()=>async ()=>{},
+  enableNotifications:async ()=>'granted',
+ }}};
+ t.after(()=>{delete globalThis.window;});
+ const warp={source:'pi',sessionId:'s1',cwd:'/work',hostKind:'terminal',terminalBundleId:'dev.warp.Warp-Stable',terminalApp:'Warp',terminalTty:'/dev/ttys004'};
+ assert.deepEqual(sessionFocusTarget(warp),{
+  kind:'terminal',
+  bundleId:'dev.warp.Warp-Stable',
+  itermSessionId:undefined,
+  tmuxSocket:undefined,
+  tmuxPane:undefined,
+  kittyWindowId:undefined,
+  kittyListenOn:undefined,
+  weztermPane:undefined,
+  orcaTerminalHandle:undefined,
+  terminalTty:'/dev/ttys004',
+ });
+ assert.equal(await openSessionForHost(warp),'terminal');
+ assert.equal(calls.at(-1).command,'plugin:agent-studio|focus_session_host');
+ assert.equal(calls.at(-1).args.target.bundleId,'dev.warp.Warp-Stable');
+ const unknown={source:'pi',sessionId:'s2',cwd:'/work',hostKind:'terminal'};
+ assert.equal(await openSessionForHost(unknown),'resumed');
+ assert.equal(calls.at(-1).command,'plugin:agent-studio|resume_cli_session');
+ assert.deepEqual(calls.at(-1).args,{source:'pi',sessionId:'s2',cwd:'/work'});
+});
+
+test('a failed original-terminal focus falls back to resuming the CLI session', async t => {
+ const calls=[];
+ globalThis.window={parent:{__AGENT_STUDIO_EMBED_HOST__:{
+  desktop:true,
+  invoke:async (command,args)=>{calls.push({command,args});if(command.endsWith('focus_session_host'))throw new Error('missing');return null;},
+  listen:async ()=>async ()=>{},
+  enableNotifications:async ()=>'granted',
+ }}};
+ t.after(()=>{delete globalThis.window;});
+ const session={source:'opencode',sessionId:'oc1',cwd:'/work',hostKind:'terminal',terminalApp:'WezTerm'};
+ assert.equal(await openSessionForHost(session),'resumed');
+ assert.deepEqual(calls.map(call=>call.command),['plugin:agent-studio|focus_session_host','plugin:agent-studio|resume_cli_session']);
 });

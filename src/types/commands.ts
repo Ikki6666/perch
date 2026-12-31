@@ -9,6 +9,7 @@ import type { CustomAction, CustomIntegrations, CustomPreview, CustomPreviewRequ
 import type { IntegrationAction, Integrations } from './integrations.js';
 import type { RailPreferences, RailPreferencesState, Settings } from './settings.js';
 import type { ConnectionState, Snapshot } from './snapshot.js';
+import type { DiscoveredAgent } from './discovery.js';
 
 export type DesktopView = 'rail' | 'settings';
 
@@ -21,6 +22,20 @@ export type CollectorRequestCommand =
 export interface SessionMonitorCloseRequest { source: string; sessionId: string; roundId: string }
 export interface SessionMonitorCloseResult { closed: boolean }
 
+export interface SessionFocusTarget {
+  kind: 'terminal' | 'app';
+  bundleId?: string;
+  terminalFocusUrl?: string;
+  terminalTty?: string;
+  itermSessionId?: string;
+  tmuxSocket?: string;
+  tmuxPane?: string;
+  kittyWindowId?: string;
+  kittyListenOn?: string;
+  weztermPane?: string;
+  orcaTerminalHandle?: string;
+}
+
 /**
  * A clickable region in logical window points, origin at the window's top-left.
  * `hit_test::Region` rejects non-finite values and non-positive sizes, and caps
@@ -31,8 +46,9 @@ export interface HitRegion {
   y: number;
   width: number;
   height: number;
-  /** Drives the macOS cursor: `grab` shows an open hand. */
-  cursor?: 'pointer' | 'grab';
+  /** Drives the macOS cursor: `grab` shows an open hand, `default` keeps the arrow. */
+  cursor?: 'pointer' | 'grab' | 'default';
+  drag?: 'gesture';
 }
 
 export interface DesktopCommandMap {
@@ -61,6 +77,14 @@ export interface DesktopCommandMap {
     args: Record<string, never>;
     result: null;
   };
+  discover_agents: {
+    args: Record<string, never>;
+    result: DiscoveredAgent[];
+  };
+  start_window_drag: {
+    args: Record<string, never>;
+    result: null;
+  };
   close_settings: {
     args: Record<string, never>;
     result: null;
@@ -71,6 +95,18 @@ export interface DesktopCommandMap {
   };
   open_session_url: {
     args: { url: string };
+    result: null;
+  };
+  focus_session_host: {
+    args: { target: SessionFocusTarget };
+    result: null;
+  };
+  open_agent_app: {
+    args: { source: 'codex' | 'workbuddy' | 'dsh' };
+    result: null;
+  };
+  resume_cli_session: {
+    args: { source: 'pi' | 'opencode' | 'claude-code'; sessionId: string; cwd: string };
     result: null;
   };
   open_integration_folder: {

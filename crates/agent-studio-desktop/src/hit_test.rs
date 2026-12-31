@@ -9,6 +9,10 @@ pub struct Region {
     pub height: f64,
     #[serde(default)]
     pub cursor: Option<String>,
+    /// A gesture waits for a four-point move so clicks and drags can share the
+    /// same surface.
+    #[serde(default)]
+    pub drag: Option<String>,
 }
 impl Region {
     pub fn valid(&self) -> bool {
@@ -17,6 +21,7 @@ impl Region {
             .all(|v| v.is_finite())
             && self.width > 0.0
             && self.height > 0.0
+            && self.drag.as_deref().is_none_or(|value| value == "gesture")
     }
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && y >= self.y && x <= self.x + self.width && y <= self.y + self.height
@@ -65,19 +70,36 @@ fn logical_point(cursor: (f64, f64), origin: (i32, i32), scale: f64) -> (f64, f6
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use block2::RcBlock;
     use crate::background_cursor::BackgroundCursor;
-    use objc2::{rc::Retained, runtime::AnyObject};
-    use objc2_app_kit::{NSCursor, NSEvent, NSEventMask, NSWindow};
+    use block2::RcBlock;
+    use objc2::{rc::Retained, runtime::AnyObject, MainThreadMarker};
+    use objc2_app_kit::{
+        NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSWindow,
+    };
     use std::{cell::RefCell, ptr::NonNull, rc::Rc};
     thread_local! { static MONITORS: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) }; }
 
     thread_local! {
         static BACKGROUND_CURSOR: RefCell<BackgroundCursor> = RefCell::new(BackgroundCursor::new());
         static OWNS_CURSOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static DRAG_STATE: RefCell<DragState> = const { RefCell::new(DragState::None) };
+    }
+    #[derive(Clone, Copy)]
+    enum DragState {
+        None,
+        Pending { x: f64, y: f64 },
+        Dragging,
+    }
+    fn drag_state() -> DragState {
+        DRAG_STATE.with(|state| *state.borrow())
+    }
+    fn set_drag_state(next: DragState) {
+        DRAG_STATE.with(|state| *state.borrow_mut() = next);
     }
     fn release_cursor() {
-        if OWNS_CURSOR.replace(false) { NSCursor::arrowCursor().set(); }
+        if OWNS_CURSOR.replace(false) {
+            NSCursor::arrowCursor().set();
+        }
         BACKGROUND_CURSOR.with(|cursor| cursor.borrow_mut().release());
     }
 
@@ -85,8 +107,13 @@ mod mac {
     // application exit; its close action hides it instead of destroying NSWindow.
     pub fn refresh(pointer: usize, regions: &Regions) {
         let window = unsafe { &*(pointer as *const NSWindow) };
-        if !window.isVisible() { release_cursor(); return; }
-        if NSEvent::pressedMouseButtons() != 0 { return; }
+        if !window.isVisible() {
+            release_cursor();
+            return;
+        }
+        if NSEvent::pressedMouseButtons() != 0 {
+            return;
+        }
         let frame = window.frame();
         let cursor = NSEvent::mouseLocation();
         let x = cursor.x - frame.origin.x;
@@ -99,10 +126,15 @@ mod mac {
                 let acquired = BACKGROUND_CURSOR.with(|cursor| cursor.borrow_mut().acquire());
                 // AppKit caches the last cursor even when WindowServer ignored
                 // it while inactive. Force a transition after taking ownership.
-                if acquired { NSCursor::arrowCursor().set(); }
+                if acquired {
+                    NSCursor::arrowCursor().set();
+                }
                 OWNS_CURSOR.set(true);
-                if region.unwrap().cursor.as_deref() == Some("grab") { NSCursor::openHandCursor().set(); }
-                else { NSCursor::pointingHandCursor().set(); }
+                if region.unwrap().cursor.as_deref() == Some("grab") {
+                    NSCursor::openHandCursor().set();
+                } else {
+                    NSCursor::pointingHandCursor().set();
+                }
             }
             _ => release_cursor(),
         }
@@ -111,7 +143,11 @@ mod mac {
             window.setIgnoresMouseEvents(!hit);
         }
     }
-    pub fn install(pointer: usize, regions: Regions, on_pointer: impl Fn(Option<(f64, f64)>) + 'static) {
+    pub fn install(
+        pointer: usize,
+        regions: Regions,
+        on_pointer: impl Fn(Option<(f64, f64)>) + 'static,
+    ) {
         // A non-focusable WKWebView does not reliably receive DOM hover events.
         // Reuse the AppKit event monitors to forward coordinates without focusing
         // the window, synthesizing clicks, or adding an idle polling loop.
@@ -119,22 +155,49 @@ mod mac {
         let hover_regions = regions.clone();
         let report = Rc::new(move || {
             let window = unsafe { &*(pointer as *const NSWindow) };
-            if NSEvent::pressedMouseButtons() != 0 { return; }
+            if NSEvent::pressedMouseButtons() != 0 {
+                return;
+            }
             let frame = window.frame();
             let cursor = NSEvent::mouseLocation();
-            let point = (cursor.x - frame.origin.x, frame.origin.y + frame.size.height - cursor.y);
-            let current = if window.isVisible() && hover_regions.lock().unwrap().iter().any(|r| r.contains(point.0, point.1)) { Some(point) } else { None };
+            let point = (
+                cursor.x - frame.origin.x,
+                frame.origin.y + frame.size.height - cursor.y,
+            );
+            let current = if window.isVisible()
+                && hover_regions
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.contains(point.0, point.1))
+            {
+                Some(point)
+            } else {
+                None
+            };
             if *last.borrow() != current {
                 *last.borrow_mut() = current;
                 on_pointer(current);
             }
         });
-        let mask = NSEventMask::MouseMoved | NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp;
+        let mask = NSEventMask::MouseMoved
+            | NSEventMask::LeftMouseDown
+            | NSEventMask::LeftMouseDragged
+            | NSEventMask::LeftMouseUp
+            | NSEventMask::RightMouseUp;
         let global_regions = regions.clone();
         let global_report = report.clone();
-        let global = RcBlock::new(move |_: NonNull<NSEvent>| { refresh(pointer, &global_regions); global_report(); });
+        let global = RcBlock::new(move |_: NonNull<NSEvent>| {
+            refresh(pointer, &global_regions);
+            global_report();
+        });
         let local_regions = regions.clone();
         let local = RcBlock::new(move |event: NonNull<NSEvent>| {
+            // SAFETY: AppKit owns the event for the duration of this callback.
+            let event_ref = unsafe { event.as_ref() };
+            if handle_drag(pointer, &local_regions, event_ref) {
+                return std::ptr::null_mut();
+            }
             refresh(pointer, &local_regions);
             report();
             event.as_ptr()
@@ -153,6 +216,107 @@ mod mac {
             }
         });
         refresh(pointer, &regions);
+    }
+
+    /// Handles drag in the same AppKit event callback that received the mouse
+    /// down. `performWindowDragWithEvent:` is only reliable when called that
+    /// way; invoking it later from an asynchronous IPC after a drag threshold
+    /// passes it a `LeftMouseDragged`, which AppKit ignores.
+    fn handle_drag(pointer: usize, regions: &Regions, event: &NSEvent) -> bool {
+        let window = unsafe { &*(pointer as *const NSWindow) };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return false;
+        };
+        if !event
+            .window(mtm)
+            .is_some_and(|event_window| std::ptr::eq(&*event_window, window))
+        {
+            return false;
+        }
+        let event_kind = event.r#type();
+        if event_kind == NSEventType::LeftMouseDown {
+            set_drag_state(DragState::None);
+            let frame = window.frame();
+            let location = event.locationInWindow();
+            let point = (location.x, frame.size.height - location.y);
+            let drag = regions
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|region| region.contains(point.0, point.1))
+                .and_then(|region| region.drag.clone());
+            match drag.as_deref() {
+                Some("gesture") => {
+                    set_drag_state(DragState::Pending {
+                        x: point.0,
+                        y: point.1,
+                    });
+                }
+                _ => {}
+            }
+            return false;
+        }
+        if event_kind == NSEventType::LeftMouseDragged {
+            let start = match drag_state() {
+                DragState::Pending { x, y } => Some((x, y)),
+                // The native modal drag loop must receive subsequent move
+                // frames. Swallowing them here would let only our first-frame
+                // compensation move and would freeze a real drag immediately.
+                DragState::Dragging => return false,
+                DragState::None => None,
+            };
+            let Some((x, y)) = start else {
+                return false;
+            };
+            let frame = window.frame();
+            let location = event.locationInWindow();
+            let next = (location.x, frame.size.height - location.y);
+            if (next.0 - x).hypot(next.1 - y) < 4.0 {
+                return false;
+            }
+            set_drag_state(DragState::Dragging);
+            // Pose the window at the first moved frame before entering AppKit's
+            // modal drag loop. Besides removing a few pixels of lag, this keeps
+            // short pointer gestures usable when no later move frame is queued.
+            window.setFrameOrigin(objc2_foundation::NSPoint::new(
+                frame.origin.x + next.0 - x,
+                frame.origin.y - (next.1 - y),
+            ));
+            // `mouseEventWithType` expects a point in the target window's base
+            // coordinate system. The cursor's global NSScreen coordinate has a
+            // negative Y on displays below the primary one and made AppKit
+            // snap the window to an unrelated position while crossing screens.
+            let moved_frame = window.frame();
+            let pointer = NSEvent::mouseLocation();
+            let local_pointer = objc2_foundation::NSPoint::new(
+                pointer.x - moved_frame.origin.x,
+                pointer.y - moved_frame.origin.y,
+            );
+            let flags: NSEventModifierFlags = event.modifierFlags();
+            let timestamp = event.timestamp();
+            let Some(mouse_down) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                NSEventType::LeftMouseDown,
+                local_pointer,
+                flags,
+                timestamp,
+                window.windowNumber(),
+                None,
+                0,
+                1,
+                1.0,
+            ) else {
+                set_drag_state(DragState::None);
+                return false;
+            };
+            window.performWindowDragWithEvent(&mouse_down);
+            return true;
+        }
+        if event_kind == NSEventType::LeftMouseUp {
+            let state = drag_state();
+            set_drag_state(DragState::None);
+            return matches!(state, DragState::Dragging);
+        }
+        false
     }
     pub fn remove() {
         release_cursor();
@@ -277,9 +441,15 @@ mod win {
         }
         // 3. Both sides are fetched fresh, so monitor and scale changes need no
         // invalidation logic. A failing getter just skips the tick.
-        let Some(cursor) = cursor_position() else { return };
-        let Ok(origin) = window.inner_position() else { return };
-        let Ok(scale) = window.scale_factor() else { return };
+        let Some(cursor) = cursor_position() else {
+            return;
+        };
+        let Ok(origin) = window.inner_position() else {
+            return;
+        };
+        let Ok(scale) = window.scale_factor() else {
+            return;
+        };
         let (x, y) = logical_point(cursor, (origin.x, origin.y), scale);
         // 4. Hold the lock only for the scan, never across a window call.
         let hit = match regions.lock() {
@@ -296,11 +466,9 @@ mod win {
     }
 
     fn mouse_button_down() -> bool {
-        [
-            VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2,
-        ]
-        .iter()
-        .any(|key| (unsafe { GetAsyncKeyState(*key as i32) } as u16 & 0x8000) != 0)
+        [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+            .iter()
+            .any(|key| (unsafe { GetAsyncKeyState(*key as i32) } as u16 & 0x8000) != 0)
     }
 
     fn cursor_position() -> Option<(f64, f64)> {
@@ -325,13 +493,17 @@ mod tests {
                 x: 257.0,
                 y: 10.0,
                 width: 52.0,
-                height: 200.0, cursor: None,
+                height: 200.0,
+                cursor: None,
+                drag: None,
             },
             Region {
                 x: 39.0,
                 y: 45.0,
                 width: 208.0,
-                height: 140.0, cursor: None,
+                height: 140.0,
+                cursor: None,
+                drag: None,
             },
         ];
         assert!(regions.iter().any(|r| r.contains(275.0, 30.0)));
@@ -345,14 +517,18 @@ mod tests {
             x: f64::NAN,
             y: 0.0,
             width: 10.0,
-            height: 10.0, cursor: None
+            height: 10.0,
+            cursor: None,
+            drag: None,
         }
         .valid());
         assert!(!Region {
             x: 0.0,
             y: 0.0,
             width: -1.0,
-            height: 10.0, cursor: None
+            height: 10.0,
+            cursor: None,
+            drag: None,
         }
         .valid());
     }
@@ -370,14 +546,26 @@ mod tests {
     #[test]
     fn logical_point_divides_the_offset_by_the_scale_factor() {
         assert_eq!(logical_point((110.0, 120.0), (100, 100), 1.0), (10.0, 20.0));
-        assert_eq!(logical_point((225.0, 325.0), (100, 200), 1.25), (100.0, 100.0));
-        assert_eq!(logical_point((300.0, 500.0), (100, 100), 2.0), (100.0, 200.0));
+        assert_eq!(
+            logical_point((225.0, 325.0), (100, 200), 1.25),
+            (100.0, 100.0)
+        );
+        assert_eq!(
+            logical_point((300.0, 500.0), (100, 100), 2.0),
+            (100.0, 200.0)
+        );
     }
     #[test]
     fn logical_point_handles_negative_virtual_screen_coordinates() {
         // A secondary monitor left of / above the primary puts both the window
         // origin and the cursor at negative virtual-screen coordinates.
-        assert_eq!(logical_point((-1800.0, -950.0), (-1920, -1080), 1.0), (120.0, 130.0));
-        assert_eq!(logical_point((-1840.0, -1000.0), (-1920, -1080), 2.0), (40.0, 40.0));
+        assert_eq!(
+            logical_point((-1800.0, -950.0), (-1920, -1080), 1.0),
+            (120.0, 130.0)
+        );
+        assert_eq!(
+            logical_point((-1840.0, -1000.0), (-1920, -1080), 2.0),
+            (40.0, 40.0)
+        );
     }
 }

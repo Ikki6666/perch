@@ -1,12 +1,14 @@
+#[cfg(target_os = "macos")]
+mod background_cursor;
+mod discovery;
 mod hit_test;
 mod integration_folder;
 #[cfg(target_os = "macos")]
-mod background_cursor;
-#[cfg(target_os = "macos")]
 mod panel;
 mod rail_position;
-mod rail_settings;
+pub mod rail_settings;
 mod session;
+mod session_focus;
 use agent_studio_runtime::Client;
 use serde_json::{json, Value};
 use std::{
@@ -63,7 +65,7 @@ fn read_enabled<R: tauri::Runtime>(app: &tauri::AppHandle<R>, default_enabled: b
 pub fn set_enabled(app: &tauri::AppHandle, enabled: bool) -> Result<bool, String> {
     let state = app
         .try_state::<Arc<Service>>()
-        .ok_or("Agent Companion 正在初始化，请稍后重试")?;
+        .ok_or("Perch 正在初始化，请稍后重试")?;
     let mut client = state.client.lock().map_err(|e| e.to_string())?;
     if enabled && state.config.show_rail {
         if let Some(rail) = app.get_webview_window(RAIL) {
@@ -112,8 +114,14 @@ async fn collector_request(
 ) -> Result<Value, String> {
     if !matches!(
         command.as_str(),
-        "settings_get" | "settings_set" | "settings_check" | "integrations_get" | "integrations_set"
-            | "custom_integrations_get" | "custom_integrations_set" | "custom_preview"
+        "settings_get"
+            | "settings_set"
+            | "settings_check"
+            | "integrations_get"
+            | "integrations_set"
+            | "custom_integrations_get"
+            | "custom_integrations_set"
+            | "custom_preview"
             | "session_monitor_close"
     ) {
         return Err("不支持的命令".into());
@@ -172,6 +180,11 @@ async fn rail_reset_position(app: tauri::AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+fn start_window_drag(app: tauri::AppHandle) -> Result<(), String> {
+    let rail = app.get_webview_window(RAIL).ok_or("悬浮窗未开启")?;
+    rail.start_dragging().map_err(|e| e.to_string())
+}
+#[tauri::command]
 fn close_settings(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window(SETTINGS) {
         w.close().map_err(|e| e.to_string())?;
@@ -189,15 +202,15 @@ async fn open_view(app: tauri::AppHandle, view: String) -> Result<(), String> {
 pub fn open(app: &tauri::AppHandle, view: &str) -> Result<(), String> {
     let state = app.state::<Arc<Service>>();
     if !state.enabled.load(Ordering::Acquire) {
-        return Err("Agent Companion 已关闭".into());
+        return Err("Perch 已关闭".into());
     }
     let (label, file, title, width, height) = match view {
         "settings" => (
             SETTINGS,
             "desktop-settings.html",
-            "Agent Companion · 悬浮窗设置",
-            480.,
-            700.,
+            "Perch · 栖伴 · 设置",
+            1040.,
+            760.,
         ),
         "rail" => {
             if let Some(w) = app.get_webview_window(RAIL) {
@@ -217,7 +230,7 @@ pub fn open(app: &tauri::AppHandle, view: &str) -> Result<(), String> {
     )
     .title(title)
     .inner_size(width, height)
-    .min_inner_size(420., 520.)
+    .min_inner_size(820., 600.)
     .center();
     #[cfg(target_os = "macos")]
     {
@@ -257,6 +270,30 @@ fn position_path(app: &tauri::AppHandle) -> Option<PathBuf> {
         .ok()
         .map(|p| p.join("agent-studio-rail-position.json"))
 }
+fn save_position(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let Ok((x, y)) = rail_position::current_position(window) else {
+        return;
+    };
+    write_position(app, x, y);
+}
+fn write_position(app: &tauri::AppHandle, x: f64, y: f64) {
+    let Some(file) = position_path(app) else {
+        return;
+    };
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
+    let Some(parent) = file.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let temporary = file.with_extension("tmp");
+    if std::fs::write(&temporary, json!({"x": x, "y": y}).to_string()).is_ok() {
+        let _ = std::fs::rename(temporary, file);
+    }
+}
 /// Rail move timestamps in milliseconds: `last` is written by
 /// `WindowEvent::Moved`, `checked` remembers the value a correction pass has
 /// already handled so one settled position is processed once.
@@ -266,14 +303,20 @@ struct MoveWatch {
 }
 impl MoveWatch {
     fn new() -> Self {
-        Self { last: AtomicU64::new(0), checked: AtomicU64::new(0) }
+        Self {
+            last: AtomicU64::new(0),
+            checked: AtomicU64::new(0),
+        }
     }
     fn touch(&self) {
         self.last.store(now_ms(), Ordering::Release);
     }
 }
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 pub fn init(config: Config) -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("agent-studio")
@@ -283,10 +326,17 @@ pub fn init(config: Config) -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 let mut previous = None;
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(500));
-                    let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else { break; };
+                    let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized())
+                    else {
+                        break;
+                    };
                     let active = visible && !minimized;
                     if previous != Some(active) {
-                        let _ = window.emit_to(window.label(), "agent-studio-window-active", serde_json::json!({"label":window.label(),"active":active}));
+                        let _ = window.emit_to(
+                            window.label(),
+                            "agent-studio-window-active",
+                            serde_json::json!({"label":window.label(),"active":active}),
+                        );
                         previous = Some(active);
                     }
                 }
@@ -299,10 +349,15 @@ pub fn init(config: Config) -> tauri::plugin::TauriPlugin<tauri::Wry> {
             rail_settings::rail_settings_get,
             rail_settings::rail_settings_set,
             rail_reset_position,
+            start_window_drag,
             close_settings,
             open_view,
             session::open_session_url,
-            integration_folder::open_integration_folder
+            session::open_agent_app,
+            session::resume_cli_session,
+            session_focus::focus_session_host,
+            integration_folder::open_integration_folder,
+            discovery::discover_agents
         ])
         .setup(move |app, _| {
             // Plugin initialization holds Tauri's plugin store lock. Queue window
@@ -312,7 +367,7 @@ pub fn init(config: Config) -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     if let Err(error) = start(&handle, config) {
-                        eprintln!("Agent Companion initialization: {error}");
+                        eprintln!("Perch initialization: {error}");
                         let _ = handle.emit("monitor-warning", error.to_string());
                     }
                 });
@@ -344,15 +399,7 @@ pub fn init(config: Config) -> tauri::plugin::TauriPlugin<tauri::Wry> {
             }
             tauri::RunEvent::Exit => {
                 if let Some(w) = app.get_webview_window(RAIL) {
-                    if let (Ok(p), Ok(scale), Some(file)) =
-                        (w.outer_position(), w.scale_factor(), position_path(app))
-                    {
-                        let p = p.to_logical::<f64>(scale);
-                        if let Some(parent) = file.parent() {
-                            let _ = std::fs::create_dir_all(parent);
-                        }
-                        let _ = std::fs::write(file, json!({"x":p.x,"y":p.y}).to_string());
-                    }
+                    save_position(app, &w);
                 }
                 if let Some(s) = app.try_state::<Arc<Service>>() {
                     s.stop.store(true, Ordering::Relaxed);
@@ -421,14 +468,21 @@ fn start(app: &tauri::AppHandle, config: Config) -> Result<(), Box<dyn std::erro
                 let read_rail = rail.clone();
                 if app
                     .run_on_main_thread(move || {
-                        let _ = tx.send(rail_position::plan_at(&read_rail, generation));
+                        let saved = rail_position::current_position(&read_rail).ok();
+                        let planned = rail_position::plan_at(&read_rail, generation);
+                        let _ = tx.send((saved, planned));
                     })
                     .is_err()
                 {
                     continue;
                 }
-                if let Ok(Ok(Some(target))) = rx.recv() {
-                    rail_position::glide(&rail, target);
+                if let Ok((saved, planned)) = rx.recv() {
+                    if let Some((x, y)) = saved {
+                        write_position(&app, x, y);
+                    }
+                    if let Ok(Some(target)) = planned {
+                        rail_position::glide(&rail, target);
+                    }
                 }
             }
         });
@@ -474,7 +528,7 @@ fn start(app: &tauri::AppHandle, config: Config) -> Result<(), Box<dyn std::erro
                         let mut n = app
                             .notification()
                             .builder()
-                            .title(format!("Agent Companion · {kind}"))
+                            .title(format!("Perch · {kind}"))
                             .body(a["title"].as_str().unwrap_or("会话状态已更新"));
                         if a["sound"] == true {
                             n = n.sound("default");
@@ -501,8 +555,8 @@ fn create_rail(app: &tauri::AppHandle, config: &Config) -> Result<(), Box<dyn st
         RAIL,
         WebviewUrl::App(format!("{}desktop.html", config.assets).into()),
     )
-    .title("Agent Companion · 会话栏")
-    .inner_size(368., 600.)
+    .title("Perch · 栖伴")
+    .inner_size(420., 700.)
     .transparent(true)
     .decorations(false)
     .shadow(false)
@@ -526,8 +580,9 @@ fn create_rail(app: &tauri::AppHandle, config: &Config) -> Result<(), Box<dyn st
         _ => None,
     };
     if let Err(error) = rail_position::place(&rail, saved) {
-        eprintln!("Agent Companion 悬浮窗位置: {error}");
+        eprintln!("Perch 悬浮窗位置: {error}");
     }
+    rail_settings::apply_opacity(app, rail_settings::stored_preferences(app).window_opacity);
     #[cfg(target_os = "macos")]
     {
         let ns_window = rail.ns_window()? as usize;
@@ -535,7 +590,7 @@ fn create_rail(app: &tauri::AppHandle, config: &Config) -> Result<(), Box<dyn st
         // would pull every other host window to the front). A failed
         // conversion keeps the plain window, which still works.
         if let Err(error) = panel::convert(ns_window) {
-            eprintln!("Agent Companion rail panel conversion: {error}");
+            eprintln!("Perch rail panel conversion: {error}");
         }
         hit_test::install(
             ns_window,

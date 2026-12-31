@@ -9,12 +9,12 @@ const output = path.join(root, 'artifacts/branding');
 await fs.mkdir(output, {recursive: true});
 const image = (name, size, className = '') => `<img class="${className}" src="${pathToFileURL(path.join(root, 'src-tauri/icons', name))}" width="${size}" height="${size}" alt="${name}">`;
 const row = (dark) => `<div class="tray ${dark ? 'dark' : ''}"><span>${dark ? 'Dark menu bar' : 'Light menu bar'}</span>${image('tray-icon-template.png', 18, dark ? 'invert' : '')}<span>18 pt / 2×</span>${image('tray-icon-color-16.png', 16)}${image('tray-icon-color.png', 32)}<span>Color 16 / 32 px</span></div>`;
-const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Agent Companion icon assets</title>
+const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Perch icon assets</title>
 <style>*{box-sizing:border-box}body{margin:0;padding:42px;background:#eef1eb;color:#234334;font:16px system-ui}h1{margin:0 0 8px;font-size:30px}p{margin:0 0 24px;color:#536357}section{background:white;padding:24px;margin-bottom:20px;border-radius:18px}.apps{display:flex;gap:28px;align-items:center}.apps img{border-radius:20%}.tray{display:flex;align-items:center;gap:22px;padding:18px;background:#f5f5f5;border-radius:10px;margin:12px 0}.dark{background:#252827;color:#fff}.invert{filter:invert(1)}.details{display:flex;gap:24px;align-items:center}.detail{display:flex;gap:32px;align-items:center;padding:20px;background:#f5f5f5;border-radius:12px}.detail.dark{background:#252827}small{color:#536357}img{object-fit:contain}</style>
-<h1>Agent Companion · Conversation-tail cat</h1><p>Approved first version — jade green, dark forest-green belly, warm yellow background.</p>
+<h1>Perch · 栖伴</h1><p>A cream songbird with four Agent-colored tail feathers perches on a warm, quiet macOS icon tile.</p>
 <section><h2>Application / Dock / favicon</h2><div class="apps">${image('256x256.png',256)}${image('128x128.png',128)}${image('64x64.png',64)}${image('32x32.png',32)}${image('16x16.png',16)}</div><small>Rounded presentation preview; shipped PNG artwork is unchanged.</small></section>
 <section><h2>Tray at actual display size</h2>${row(false)}${row(true)}</section>
-<section><h2>Template detail · enlarged from shipped 36 px</h2><div class="details"><div class="detail">${image('tray-icon-template.png',144)}</div><div class="detail dark">${image('tray-icon-template.png',144,'invert')}</div>${image('tray-icon-color.png',144)}</div><p>Transparent speech bubble and facial cutouts; macOS uses system template tint.</p></section></html>`;
+<section><h2>Template detail · enlarged from shipped 36 px</h2><div class="details"><div class="detail">${image('tray-icon-template.png',144)}</div><div class="detail dark">${image('tray-icon-template.png',144,'invert')}</div>${image('tray-icon-color.png',144)}</div><p>Transparent eye and wing cutouts; macOS uses system template tint.</p></section></html>`;
 await fs.writeFile(path.join(output, 'preview.html'), html);
 const browser = await chromium.launch({headless: true});
 try {

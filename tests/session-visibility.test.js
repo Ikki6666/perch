@@ -21,6 +21,11 @@ test('normal user tasks, quoted templates, empty titles, and other sources remai
   for(const prompt of ['', '帮我做个性化建议', 'Memory Writing Agent', 'Explain this: '+templates[0]]) assert.equal(isInternalCodexPrompt(prompt),false);
   assert.equal(visibleSession({source:'codeg',title:templates[0]}),true);
 });
+test('app-generated suggested-message requests are treated as internal Codex work', () => {
+  const prompt = "This is an app-generated request for a suggested next user message. The user did not write this message. Your suggestion will appear in the user's empty message composer.";
+  assert.equal(isInternalCodexPrompt(prompt), true);
+  assert.equal(isInternalCodexPrompt('This is my own message. The user did write this message.'), false);
+});
 test('rail removes an already visible internal session from an older runtime snapshot',()=>{
   const model=createRailModel();model.connect('connected');
   const state=title=>({sessions:[{id:'codex:x',source:'codex',status:'running',title}],sources:{codex:{state:'ok'}}});
